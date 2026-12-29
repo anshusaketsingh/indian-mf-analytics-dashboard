@@ -103,9 +103,10 @@ function Shell() {
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={signInWithGoogle}
+                  onClick={() => signInWithGoogle()}
                 >
-                  <LogIn size={13} /> Sign in with Google
+                  <LogIn size={13} />{" "}
+                  {hasUnsavedChanges ? "Sign in & Save" : "Sign in with Google"}
                 </button>
               ))}
 

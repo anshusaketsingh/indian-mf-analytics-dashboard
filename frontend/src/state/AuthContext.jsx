@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged, signInWithPopup, signOut } from "firebase/auth";
 import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
 import { auth, db, googleProvider, isFirebaseConfigured } from "../lib/firebase";
@@ -15,6 +15,15 @@ export function AuthProvider({ children }) {
   const [watchlistLoaded, setWatchlistLoaded] = useState(!isFirebaseConfigured);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState(null);
+
+  // Holds guest selections made before signing in so they auto-save on login
+  const guestDraftRef = useRef([]);
+
+  useEffect(() => {
+    if (!user) {
+      guestDraftRef.current = watchlist;
+    }
+  }, [user, watchlist]);
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) return;
@@ -35,15 +44,39 @@ export function AuthProvider({ children }) {
       try {
         const ref = doc(db, "users", firebaseUser.uid);
         const snap = await getDoc(ref);
-        const list =
+        const remoteList =
           snap.exists() && Array.isArray(snap.data()?.investedFunds)
             ? snap.data().investedFunds
             : [];
-        setWatchlist(list);
-        setSavedWatchlist(list);
+
+        const pendingGuest = guestDraftRef.current || [];
+        if (pendingGuest.length > 0) {
+          const merged = Array.from(new Set([...remoteList, ...pendingGuest])).sort();
+          guestDraftRef.current = [];
+          await setDoc(
+            ref,
+            {
+              email: firebaseUser.email || "",
+              displayName: firebaseUser.displayName || "",
+              investedFunds: merged,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+          setWatchlist(merged);
+          setSavedWatchlist(merged);
+          setSaveMessage("Watchlist saved to your account");
+          setTimeout(() => setSaveMessage(null), 3500);
+        } else {
+          setWatchlist(remoteList);
+          setSavedWatchlist(remoteList);
+        }
       } catch (err) {
         console.error("Failed to load watchlist from Firestore:", err);
-        setAuthError("Could not load saved watchlist from Firestore.");
+        const code = err?.code ? ` (${err.code})` : "";
+        setAuthError(
+          `Could not load saved watchlist${code}: ${err?.message || "Check Firestore rules."}`
+        );
         setWatchlist([]);
         setSavedWatchlist([]);
       } finally {
@@ -56,15 +89,45 @@ export function AuthProvider({ children }) {
   }, []);
 
   const hasUnsavedChanges = useMemo(() => {
+    if (!user) return watchlist.length > 0;
     if (watchlist.length !== savedWatchlist.length) return true;
     const a = [...watchlist].sort();
     const b = [...savedWatchlist].sort();
     return a.some((v, i) => v !== b[i]);
-  }, [watchlist, savedWatchlist]);
+  }, [user, watchlist, savedWatchlist]);
+
+  const signInWithGoogle = async (pendingFunds = null) => {
+    if (Array.isArray(pendingFunds)) {
+      guestDraftRef.current = pendingFunds;
+    }
+    if (!isFirebaseConfigured || !auth || !googleProvider) {
+      setAuthError("Firebase is not configured yet. Add VITE_FIREBASE_* keys in .env.local.");
+      return null;
+    }
+    setAuthError(null);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      return result.user;
+    } catch (err) {
+      if (err?.code !== "auth/popup-closed-by-user") {
+        setAuthError(err?.message || "Google sign-in failed.");
+      }
+      return null;
+    }
+  };
 
   const saveWatchlist = async (explicitList = null) => {
-    if (!isFirebaseConfigured || !db || !user) return false;
     const toSave = Array.from(new Set(explicitList ?? watchlist)).sort();
+
+    // If guest clicks Save, store their selection and trigger Google Sign-In to persist it
+    if (!user) {
+      setWatchlist(toSave);
+      guestDraftRef.current = toSave;
+      const signedIn = await signInWithGoogle(toSave);
+      return Boolean(signedIn);
+    }
+
+    if (!isFirebaseConfigured || !db) return false;
     setSaving(true);
     setAuthError(null);
     setSaveMessage(null);
@@ -87,54 +150,46 @@ export function AuthProvider({ children }) {
     } catch (err) {
       console.error("Failed to save watchlist to Firestore:", err);
       const code = err?.code ? ` (${err.code})` : "";
-      setAuthError(`Could not save watchlist${code}: ${err?.message || "Check Firestore rules & permissions."}`);
+      setAuthError(
+        `Could not save watchlist${code}: ${err?.message || "Check Firestore rules & permissions."}`
+      );
       return false;
     } finally {
       setSaving(false);
     }
   };
 
-  const signInWithGoogle = async () => {
-    if (!isFirebaseConfigured || !auth || !googleProvider) {
-      setAuthError("Firebase is not configured yet. Add VITE_FIREBASE_* keys in .env.local.");
-      return null;
-    }
-    setAuthError(null);
-    try {
-      const result = await signInWithPopup(auth, googleProvider);
-      return result.user;
-    } catch (err) {
-      if (err?.code !== "auth/popup-closed-by-user") {
-        setAuthError(err?.message || "Google sign-in failed.");
-      }
-      return null;
-    }
+  const applyGuestWatchlist = (explicitList) => {
+    const clean = Array.from(new Set(explicitList)).sort();
+    setWatchlist(clean);
+    guestDraftRef.current = clean;
   };
 
   const logout = async () => {
     if (!auth) return;
+    guestDraftRef.current = [];
     await signOut(auth);
     setWatchlist([]);
     setSavedWatchlist([]);
   };
 
-  const toggleWatchlistFund = async (fundName) => {
-    let activeUser = user;
-    if (!activeUser) {
-      activeUser = await signInWithGoogle();
-      if (!activeUser) return;
-    }
-
+  const toggleWatchlistFund = (fundName) => {
     setWatchlist((prev) => {
       const nextSet = new Set(prev);
       if (nextSet.has(fundName)) nextSet.delete(fundName);
       else nextSet.add(fundName);
-      return Array.from(nextSet).sort();
+      const nextArr = Array.from(nextSet).sort();
+      if (!user) guestDraftRef.current = nextArr;
+      return nextArr;
     });
   };
 
   const clearWatchlist = async () => {
-    if (!user) return;
+    if (!user) {
+      setWatchlist([]);
+      guestDraftRef.current = [];
+      return;
+    }
     await saveWatchlist([]);
   };
 
@@ -153,6 +208,7 @@ export function AuthProvider({ children }) {
         signInWithGoogle,
         logout,
         toggleWatchlistFund,
+        applyGuestWatchlist,
         saveWatchlist,
         clearWatchlist,
       }}

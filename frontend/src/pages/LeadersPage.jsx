@@ -35,10 +35,10 @@ export default function LeadersPage() {
   const metricLabel = METRICS.find((m) => m.key === metricKey)?.label || "SIP XIRR";
 
   const investedRows = useMemo(() => {
-    if (!user || investedSet.size === 0) return [];
+    if (investedSet.size === 0) return [];
     const onlyInvested = filteredFunds.filter((f) => investedSet.has(f.name));
     return rankFunds(onlyInvested, metricKey, periodIndex, investedSet);
-  }, [user, filteredFunds, investedSet, metricKey, periodIndex]);
+  }, [filteredFunds, investedSet, metricKey, periodIndex]);
 
   const categoryBoards = useMemo(() => {
     return LEADER_CATEGORIES.map((cat) => {
@@ -84,10 +84,10 @@ export default function LeadersPage() {
         <div className="stat-cell">
           <span className="stat-label">Watchlist in Top 10</span>
           <span className="stat-value">
-            {user ? `${totalInvestedInTop10} / ${investedRows.length}` : "—"}
+            {investedRows.length > 0 ? `${totalInvestedInTop10} / ${investedRows.length}` : "—"}
           </span>
           <span className="stat-sub">
-            {user ? "across 8 category boards" : "Sign in to track"}
+            {investedRows.length > 0 ? "across 8 category boards" : "Add funds to track"}
           </span>
         </div>
 
@@ -100,10 +100,14 @@ export default function LeadersPage() {
               avgInvestedReturn === null ? "muted" : avgInvestedReturn >= 0 ? "pos" : "neg"
             }`}
           >
-            {user ? formatPct(avgInvestedReturn) : "—"}
+            {investedRows.length > 0 ? formatPct(avgInvestedReturn) : "—"}
           </span>
           <span className="stat-sub">
-            {user ? "equal-weighted watchlist" : "Personal to your account"}
+            {investedRows.length > 0
+              ? user
+                ? "equal-weighted watchlist"
+                : "guest session (unsaved)"
+              : "Add funds to track"}
           </span>
         </div>
 
@@ -113,12 +117,12 @@ export default function LeadersPage() {
             {bestInvested ? formatPct(bestInvested.selectedVal) : "—"}
           </span>
           <span className="stat-sub" title={bestInvested?.name}>
-            {bestInvested ? bestInvested.name : user ? "No funds registered yet" : "Sign in to track"}
+            {bestInvested ? bestInvested.name : "No funds added yet"}
           </span>
         </div>
       </section>
 
-      {/* Personal Watchlist Performance (blank until signed in & funds registered) */}
+      {/* Personal Watchlist Performance (works in guest mode; sign in to save permanently) */}
       <section>
         <div className="section-head">
           <div>
@@ -126,69 +130,70 @@ export default function LeadersPage() {
             <span className="section-sub">
               {user
                 ? `Synced to ${user.email}`
-                : "Sign in with Gmail to register and track your funds"}
+                : investedRows.length > 0
+                ? "Temporary guest session — sign in with Google to save your funds permanently"
+                : "Add funds to track now, or sign in with Google to load & save your list"}
             </span>
           </div>
-          {user && (
-            <div className="control-right">
-              {saveMessage && (
-                <span className="section-sub pos" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                  <Check size={13} /> {saveMessage}
-                </span>
-              )}
-              {hasUnsavedChanges && (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={saving}
-                  onClick={() => saveWatchlist()}
-                >
-                  <Save size={13} /> {saving ? "Saving..." : "Save Watchlist"}
-                </button>
-              )}
+          <div className="control-right">
+            {saveMessage && (
+              <span
+                className="section-sub pos"
+                style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+              >
+                <Check size={13} /> {saveMessage}
+              </span>
+            )}
+            {hasUnsavedChanges && (
               <button
                 type="button"
-                className="btn"
+                className="btn btn-primary"
+                disabled={saving}
+                onClick={() => saveWatchlist()}
+              >
+                <Save size={13} />{" "}
+                {saving ? "Saving..." : user ? "Save Watchlist" : "Sign in & Save"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setManageOpen(true)}
+            >
+              <Plus size={13} /> Manage Funds
+            </button>
+            {investedRows.length > 0 && (
+              <button type="button" className="btn" onClick={clearWatchlist}>
+                <Trash2 size={13} /> Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        {investedRows.length === 0 ? (
+          <div className="surface auth-empty">
+            <div className="auth-empty-text">
+              <strong>Track your mutual fund watchlist</strong>
+              <span>
+                {user
+                  ? "Add your invested funds and save them to your Google account so they load every time you sign in."
+                  : "Browse or paste your funds to explore right away. Preferences aren't saved until you sign in with Google."}
+              </span>
+            </div>
+            <div className="control-right">
+              <button
+                type="button"
+                className="btn btn-primary"
                 onClick={() => setManageOpen(true)}
               >
-                <Plus size={13} /> Manage Funds
+                <Plus size={14} /> Add Mutual Funds
               </button>
-              {investedRows.length > 0 && (
-                <button type="button" className="btn" onClick={clearWatchlist}>
-                  <Trash2 size={13} /> Clear
+              {!user && (
+                <button type="button" className="btn" onClick={() => signInWithGoogle()}>
+                  <LogIn size={14} /> Sign in with Google
                 </button>
               )}
             </div>
-          )}
-        </div>
-
-        {!user ? (
-          <div className="surface auth-empty">
-            <div className="auth-empty-text">
-              <strong>Track your personal mutual funds</strong>
-              <span>
-                Sign in with your Google account to register your funds and sync your watchlist across devices.
-              </span>
-            </div>
-            <button type="button" className="btn btn-primary" onClick={signInWithGoogle}>
-              <LogIn size={14} /> Sign in with Google
-            </button>
-          </div>
-        ) : investedRows.length === 0 ? (
-          <div className="surface auth-empty">
-            <div className="auth-empty-text">
-              <strong>No funds in your watchlist yet</strong>
-              <span>
-                Add your invested funds and save them to your Google account so they load every time you sign in.
-              </span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setManageOpen(true)}
-            >
-              <Plus size={14} /> Add &amp; Save Mutual Funds
-            </button>
           </div>
         ) : (
           <LeaderboardCard

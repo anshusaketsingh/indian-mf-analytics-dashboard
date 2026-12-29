@@ -48,10 +48,10 @@ export default function RankChartPage() {
   const metricLabel = METRICS.find((m) => m.key === metricKey)?.label || "SIP XIRR";
 
   const investedMeta = useMemo(() => {
-    if (!user || investedSet.size === 0) return [];
+    if (investedSet.size === 0) return [];
     const onlyInv = filteredFunds.filter((f) => investedSet.has(f.name));
     return rankFunds(onlyInv, metricKey, periodIndex, investedSet);
-  }, [user, filteredFunds, investedSet, metricKey, periodIndex]);
+  }, [filteredFunds, investedSet, metricKey, periodIndex]);
 
   // Only show history series for funds currently in the user's watchlist
   const fundNames = useMemo(() => {
@@ -149,22 +149,6 @@ export default function RankChartPage() {
     return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
   }, [investedMeta]);
 
-  if (!user) {
-    return (
-      <div className="surface auth-empty">
-        <div className="auth-empty-text">
-          <strong>Sign in to view your Portfolio Lab</strong>
-          <span>
-            Connect your Google account and star your mutual funds to unlock Category Allocation, 3-Year SIP simulation, and historical analytics.
-          </span>
-        </div>
-        <button type="button" className="btn btn-primary" onClick={signInWithGoogle}>
-          <LogIn size={14} /> Sign in with Google
-        </button>
-      </div>
-    );
-  }
-
   if (investedMeta.length === 0) {
     return (
       <>
@@ -172,16 +156,25 @@ export default function RankChartPage() {
           <div className="auth-empty-text">
             <strong>No funds in your portfolio yet</strong>
             <span>
-              Add and save your mutual funds to unlock Category Allocation, 3-Year SIP breakdown, and historical analytics.
+              {user
+                ? "Add and save your mutual funds to unlock Category Allocation, 3-Year SIP breakdown, and historical analytics."
+                : "Add or paste your mutual funds to preview Portfolio analytics now. Sign in with Google to save your list permanently."}
             </span>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setManageOpen(true)}
-          >
-            <Plus size={14} /> Add &amp; Save Mutual Funds
-          </button>
+          <div className="control-right">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setManageOpen(true)}
+            >
+              <Plus size={14} /> Add Mutual Funds
+            </button>
+            {!user && (
+              <button type="button" className="btn" onClick={() => signInWithGoogle()}>
+                <LogIn size={14} /> Sign in with Google
+              </button>
+            )}
+          </div>
         </div>
         <ManageWatchlistModal open={manageOpen} onClose={() => setManageOpen(false)} />
       </>

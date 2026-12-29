@@ -11,7 +11,7 @@ import { matchPastedFunds } from "../lib/fundLogic";
  *  3. Explicitly Save Watchlist to Firestore
  */
 export default function ManageWatchlistModal({ open, onClose }) {
-  const { watchlist, saveWatchlist, saving } = useAuth();
+  const { user, watchlist, applyGuestWatchlist, saveWatchlist, saving } = useAuth();
   const { funds } = useFilters();
 
   const [mode, setMode] = useState("browse"); // 'browse' | 'paste'
@@ -68,6 +68,14 @@ export default function ManageWatchlistModal({ open, onClose }) {
     }
   };
 
+  const handleApplyGuest = () => {
+    applyGuestWatchlist(Array.from(selectedSet));
+    setDraft(null);
+    setPasteText("");
+    setMatchResult(null);
+    onClose();
+  };
+
   const handleSave = async () => {
     const ok = await saveWatchlist(Array.from(selectedSet));
     if (ok) {
@@ -108,7 +116,9 @@ export default function ManageWatchlistModal({ open, onClose }) {
           <div>
             <h2>Manage My Mutual Funds</h2>
             <p className="section-sub" style={{ marginTop: 4 }}>
-              Browse or paste your fund list, then click Save to sync with your Google account.
+              {user
+                ? "Browse or paste your fund list, then click Save to sync with your Google account."
+                : "Browse or paste your fund list to preview now. Sign in with Google to save permanently."}
             </p>
           </div>
           <button type="button" className="icon-btn" onClick={handleClose} aria-label="Close">
@@ -328,24 +338,44 @@ export default function ManageWatchlistModal({ open, onClose }) {
         )}
 
         {/* Footer Save Bar */}
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
           <button type="button" className="btn" onClick={handleClose}>
             Cancel
           </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={saving}
-            onClick={handleSave}
-          >
-            {saving ? (
-              "Saving..."
-            ) : (
-              <>
-                <Save size={14} /> Save Watchlist ({selectedSet.size})
-              </>
-            )}
-          </button>
+          {!user ? (
+            <>
+              <button
+                type="button"
+                className="btn"
+                onClick={handleApplyGuest}
+              >
+                Use Without Saving ({selectedSet.size})
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={saving || selectedSet.size === 0}
+                onClick={handleSave}
+              >
+                <Save size={14} /> Sign in &amp; Save ({selectedSet.size})
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={saving}
+              onClick={handleSave}
+            >
+              {saving ? (
+                "Saving..."
+              ) : (
+                <>
+                  <Save size={14} /> Save Watchlist ({selectedSet.size})
+                </>
+              )}
+            </button>
+          )}
         </div>
       </aside>
     </div>
