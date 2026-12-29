@@ -266,7 +266,7 @@ export default function ManageWatchlistModal({ open, onClose }) {
                 disabled={!pasteText.trim()}
                 onClick={handleRunMatch}
               >
-                <ClipboardPaste size={14} /> Match Against DB
+                <ClipboardPaste size={14} /> Find Matching Funds
               </button>
             </div>
 
