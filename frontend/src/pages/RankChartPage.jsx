@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { LogIn, Star } from "lucide-react";
+import { LogIn, Plus } from "lucide-react";
 import PlotlyChart from "../components/PlotlyChart";
+import ManageWatchlistModal from "../components/ManageWatchlistModal";
 import { useAuth } from "../state/AuthContext";
 import { useFilters } from "../state/FiltersContext";
 import { METRICS, formatPct, rankFunds } from "../lib/fundLogic";
@@ -42,6 +43,7 @@ export default function RankChartPage() {
 
   const [tab, setTab] = useState("rebased");
   const [sipMonthly, setSipMonthly] = useState(10000);
+  const [manageOpen, setManageOpen] = useState(false);
 
   const metricLabel = METRICS.find((m) => m.key === metricKey)?.label || "SIP XIRR";
 
@@ -165,14 +167,24 @@ export default function RankChartPage() {
 
   if (investedMeta.length === 0) {
     return (
-      <div className="surface auth-empty">
-        <div className="auth-empty-text">
-          <strong>No funds in your portfolio yet</strong>
-          <span>
-            Star funds using the <Star size={12} style={{ verticalAlign: "-1px" }} /> icon in Leaders or Screener to populate your Portfolio Lab.
-          </span>
+      <>
+        <div className="surface auth-empty">
+          <div className="auth-empty-text">
+            <strong>No funds in your portfolio yet</strong>
+            <span>
+              Add and save your mutual funds to unlock Category Allocation, 3-Year SIP breakdown, and historical analytics.
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setManageOpen(true)}
+          >
+            <Plus size={14} /> Add &amp; Save Mutual Funds
+          </button>
         </div>
-      </div>
+        <ManageWatchlistModal open={manageOpen} onClose={() => setManageOpen(false)} />
+      </>
     );
   }
 

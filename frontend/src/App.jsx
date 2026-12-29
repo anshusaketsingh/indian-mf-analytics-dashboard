@@ -1,6 +1,6 @@
 import React from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes } from "react-router-dom";
-import { Sun, Moon, RefreshCw, LogOut, LogIn } from "lucide-react";
+import { Sun, Moon, RefreshCw, LogOut, LogIn, Save } from "lucide-react";
 import { AuthProvider, useAuth } from "./state/AuthContext";
 import { FiltersProvider, useFilters } from "./state/FiltersContext";
 import FilterBar from "./components/FilterBar";
@@ -11,7 +11,16 @@ import RankChartPage from "./pages/RankChartPage";
 
 function Shell() {
   const { manifest, loading, error, theme, toggleTheme } = useFilters();
-  const { user, authLoading, authError, signInWithGoogle, logout } = useAuth();
+  const {
+    user,
+    authLoading,
+    authError,
+    hasUnsavedChanges,
+    saving,
+    saveWatchlist,
+    signInWithGoogle,
+    logout,
+  } = useAuth();
 
   return (
     <div className="app-shell">
@@ -52,32 +61,44 @@ function Shell() {
 
             {!authLoading &&
               (user ? (
-                <div className="user-pill">
-                  {user.photoURL ? (
-                    <img
-                      src={user.photoURL}
-                      alt={user.displayName || "User"}
-                      className="user-avatar"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <span className="user-avatar-fallback">
-                      {(user.email || "U")[0].toUpperCase()}
-                    </span>
+                <>
+                  {hasUnsavedChanges && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={saving}
+                      onClick={() => saveWatchlist()}
+                    >
+                      <Save size={13} /> {saving ? "Saving..." : "Save Watchlist"}
+                    </button>
                   )}
-                  <span className="user-name" title={user.email || ""}>
-                    {user.displayName?.split(" ")[0] || user.email}
-                  </span>
-                  <button
-                    type="button"
-                    className="user-logout-btn"
-                    onClick={logout}
-                    title="Sign out"
-                    aria-label="Sign out"
-                  >
-                    <LogOut size={13} />
-                  </button>
-                </div>
+                  <div className="user-pill">
+                    {user.photoURL ? (
+                      <img
+                        src={user.photoURL}
+                        alt={user.displayName || "User"}
+                        className="user-avatar"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <span className="user-avatar-fallback">
+                        {(user.email || "U")[0].toUpperCase()}
+                      </span>
+                    )}
+                    <span className="user-name" title={user.email || ""}>
+                      {user.displayName?.split(" ")[0] || user.email}
+                    </span>
+                    <button
+                      type="button"
+                      className="user-logout-btn"
+                      onClick={logout}
+                      title="Sign out"
+                      aria-label="Sign out"
+                    >
+                      <LogOut size={13} />
+                    </button>
+                  </div>
+                </>
               ) : (
                 <button
                   type="button"

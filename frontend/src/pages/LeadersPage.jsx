@@ -1,8 +1,9 @@
-import React, { useMemo } from "react";
-import { LogIn, Star, Trash2 } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { LogIn, Plus, Save, Check, Trash2 } from "lucide-react";
 import { useAuth } from "../state/AuthContext";
 import { useFilters } from "../state/FiltersContext";
 import LeaderboardCard from "../components/LeaderboardCard";
+import ManageWatchlistModal from "../components/ManageWatchlistModal";
 import {
   LEADER_CATEGORIES,
   METRICS,
@@ -11,7 +12,14 @@ import {
 } from "../lib/fundLogic";
 
 export default function LeadersPage() {
-  const { user, signInWithGoogle } = useAuth();
+  const {
+    user,
+    signInWithGoogle,
+    hasUnsavedChanges,
+    saving,
+    saveMessage,
+    saveWatchlist,
+  } = useAuth();
   const {
     manifest,
     filteredFunds,
@@ -21,6 +29,8 @@ export default function LeadersPage() {
     investedSet,
     clearWatchlist,
   } = useFilters();
+
+  const [manageOpen, setManageOpen] = useState(false);
 
   const metricLabel = METRICS.find((m) => m.key === metricKey)?.label || "SIP XIRR";
 
@@ -119,10 +129,36 @@ export default function LeadersPage() {
                 : "Sign in with Gmail to register and track your funds"}
             </span>
           </div>
-          {user && investedRows.length > 0 && (
-            <button type="button" className="btn" onClick={clearWatchlist}>
-              <Trash2 size={13} /> Clear Watchlist
-            </button>
+          {user && (
+            <div className="control-right">
+              {saveMessage && (
+                <span className="section-sub pos" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <Check size={13} /> {saveMessage}
+                </span>
+              )}
+              {hasUnsavedChanges && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={saving}
+                  onClick={() => saveWatchlist()}
+                >
+                  <Save size={13} /> {saving ? "Saving..." : "Save Watchlist"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setManageOpen(true)}
+              >
+                <Plus size={13} /> Manage Funds
+              </button>
+              {investedRows.length > 0 && (
+                <button type="button" className="btn" onClick={clearWatchlist}>
+                  <Trash2 size={13} /> Clear
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -143,9 +179,16 @@ export default function LeadersPage() {
             <div className="auth-empty-text">
               <strong>No funds in your watchlist yet</strong>
               <span>
-                Click the <Star size={12} style={{ verticalAlign: "-1px" }} /> icon next to any fund in Category Leaders or Screener to register it to your account.
+                Add your invested funds and save them to your Google account so they load every time you sign in.
               </span>
             </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setManageOpen(true)}
+            >
+              <Plus size={14} /> Add &amp; Save Mutual Funds
+            </button>
           </div>
         ) : (
           <LeaderboardCard
@@ -183,6 +226,8 @@ export default function LeadersPage() {
           ))}
         </div>
       </section>
+
+      <ManageWatchlistModal open={manageOpen} onClose={() => setManageOpen(false)} />
     </div>
   );
 }
