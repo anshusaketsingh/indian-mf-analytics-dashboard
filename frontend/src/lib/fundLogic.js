@@ -191,3 +191,130 @@ export function exportRowsToCsv(rows, metricLabel, filename = "mutual_funds_expo
   a.click();
   URL.revokeObjectURL(url);
 }
+
+const NOISE_WORDS = new Set([
+  "direct",
+  "regular",
+  "plan",
+  "growth",
+  "option",
+  "idcw",
+  "dividend",
+  "payout",
+  "reinvestment",
+  "mutual",
+  "fund",
+  "scheme",
+  "open",
+  "ended",
+]);
+
+function normalizeFundKey(str) {
+  return str
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function significantTokens(str) {
+  return normalizeFundKey(str)
+    .split(" ")
+    .filter((t) => t.length > 0 && !NOISE_WORDS.has(t));
+}
+
+/**
+ * Matches a pasted raw list of mutual fund names (newline or comma separated,
+ * with optional numbering/bullets) against the unique DB fund catalog.
+ */
+export function matchPastedFunds(rawText, catalog) {
+  const lines = rawText
+    .split(/[\n,;]+/)
+    .map((line) =>
+      line
+        .replace(/^\s*(?:\d+[\.\)\-:]\s*|[-*•★]\s*)/, "")
+        .replace(/^["']|["']$/g, "")
+        .trim()
+    )
+    .filter((line) => line.length >= 3);
+
+  const exactMap = new Map();
+  const normMap = new Map();
+  const indexed = catalog.map((item) => {
+    const lower = item.name.toLowerCase().trim();
+    const norm = normalizeFundKey(item.name);
+    const tokens = significantTokens(item.name);
+    if (!exactMap.has(lower)) exactMap.set(lower, item);
+    if (!normMap.has(norm)) normMap.set(norm, item);
+    return { item, lower, norm, tokens, tokenSet: new Set(tokens) };
+  });
+
+  const matched = [];
+  const unmatched = [];
+  const seenDbNames = new Set();
+
+  for (const input of lines) {
+    const lower = input.toLowerCase();
+    const norm = normalizeFundKey(input);
+    let hit = null;
+    let matchType = "exact";
+
+    if (exactMap.has(lower)) {
+      hit = exactMap.get(lower);
+      matchType = "exact";
+    } else if (normMap.has(norm)) {
+      hit = normMap.get(norm);
+      matchType = "exact";
+    } else {
+      const qTokens = significantTokens(input);
+      const qSet = new Set(qTokens);
+      let bestScore = 0;
+      let bestEntry = null;
+
+      for (const entry of indexed) {
+        // Containment bonus if normalized query is substring of DB name
+        if (norm.length >= 6 && entry.norm.includes(norm)) {
+          const score = 0.85 + (norm.length / Math.max(entry.norm.length, 1)) * 0.14;
+          if (score > bestScore) {
+            bestScore = score;
+            bestEntry = entry;
+          }
+          continue;
+        }
+
+        if (qTokens.length === 0 || entry.tokens.length === 0) continue;
+        let overlap = 0;
+        for (const t of qSet) {
+          if (entry.tokenSet.has(t)) overlap++;
+        }
+        if (overlap === 0) continue;
+
+        const recall = overlap / qSet.size;
+        const precision = overlap / entry.tokenSet.size;
+        const f1 = (2 * recall * precision) / (recall + precision);
+        if (recall >= 0.75 && f1 > bestScore) {
+          bestScore = f1;
+          bestEntry = entry;
+        }
+      }
+
+      if (bestEntry && bestScore >= 0.68) {
+        hit = bestEntry.item;
+        matchType = "fuzzy";
+      }
+    }
+
+    if (hit) {
+      if (!seenDbNames.has(hit.name)) {
+        seenDbNames.add(hit.name);
+        matched.push({ input, dbName: hit.name, cat: hit.cat, matchType });
+      }
+    } else {
+      unmatched.push(input);
+    }
+  }
+
+  return { matched, unmatched };
+}
+
