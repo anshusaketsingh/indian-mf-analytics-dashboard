@@ -86,7 +86,8 @@ export function AuthProvider({ children }) {
       return true;
     } catch (err) {
       console.error("Failed to save watchlist to Firestore:", err);
-      setAuthError("Could not save watchlist. Check Firestore rules & permissions.");
+      const code = err?.code ? ` (${err.code})` : "";
+      setAuthError(`Could not save watchlist${code}: ${err?.message || "Check Firestore rules & permissions."}`);
       return false;
     } finally {
       setSaving(false);
