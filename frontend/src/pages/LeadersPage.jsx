@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
-import { RotateCcw, Trophy, Layers, Star, TrendingUp } from "lucide-react";
+import { LogIn, Star, Trash2 } from "lucide-react";
+import { useAuth } from "../state/AuthContext";
 import { useFilters } from "../state/FiltersContext";
 import LeaderboardCard from "../components/LeaderboardCard";
 import {
@@ -10,6 +11,7 @@ import {
 } from "../lib/fundLogic";
 
 export default function LeadersPage() {
+  const { user, signInWithGoogle } = useAuth();
   const {
     manifest,
     filteredFunds,
@@ -17,18 +19,17 @@ export default function LeadersPage() {
     periodLabel,
     metricKey,
     investedSet,
-    resetInvestedToDefault,
+    clearWatchlist,
   } = useFilters();
 
   const metricLabel = METRICS.find((m) => m.key === metricKey)?.label || "SIP XIRR";
 
-  // 1. Invested Mutual Fund Status card (ranked among invested funds)
   const investedRows = useMemo(() => {
+    if (!user || investedSet.size === 0) return [];
     const onlyInvested = filteredFunds.filter((f) => investedSet.has(f.name));
     return rankFunds(onlyInvested, metricKey, periodIndex, investedSet);
-  }, [filteredFunds, investedSet, metricKey, periodIndex]);
+  }, [user, filteredFunds, investedSet, metricKey, periodIndex]);
 
-  // 2. All 8 category leaderboards (Top 10 + any Invested funds outside Top 10)
   const categoryBoards = useMemo(() => {
     return LEADER_CATEGORIES.map((cat) => {
       const subset = filteredFunds.filter((f) => cat.match(f.cat));
@@ -60,106 +61,116 @@ export default function LeadersPage() {
 
   return (
     <div className="page-stack">
-      {/* Executive KPI Strip */}
-      <section className="kpi-grid">
-        <div className="card kpi-card">
-          <div className="kpi-top">
-            <span className="kpi-label">Active Filtered Schemes</span>
-            <Layers size={16} className="kpi-icon" />
-          </div>
-          <div className="kpi-value">{filteredFunds.length.toLocaleString()}</div>
-          <div className="kpi-sub">
-            of {manifest?.total_funds?.toLocaleString() || "—"} total •{" "}
-            {manifest?.total_nav_rows
-              ? `${(manifest.total_nav_rows / 1e6).toFixed(1)}M NAV rows`
-              : ""}
-          </div>
+      {/* Minimal Border-Divided Stat Strip */}
+      <section className="stat-strip">
+        <div className="stat-cell">
+          <span className="stat-label">Active Schemes</span>
+          <span className="stat-value">{filteredFunds.length.toLocaleString()}</span>
+          <span className="stat-sub">
+            of {manifest?.total_funds?.toLocaleString() || "—"} tracked
+          </span>
         </div>
 
-        <div className="card kpi-card">
-          <div className="kpi-top">
-            <span className="kpi-label">Invested Watchlist</span>
-            <Star size={16} className="kpi-icon star-color" />
-          </div>
-          <div className="kpi-value">
-            {investedRows.length}{" "}
-            <span className="kpi-unit">({totalInvestedInTop10} in Top 10)</span>
-          </div>
-          <div className="kpi-sub">
-            Avg {metricLabel} ({periodLabel}):{" "}
-            <strong className={(avgInvestedReturn ?? 0) >= 0 ? "pos" : "neg"}>
-              {formatPct(avgInvestedReturn)}
-            </strong>
-          </div>
+        <div className="stat-cell">
+          <span className="stat-label">Watchlist in Top 10</span>
+          <span className="stat-value">
+            {user ? `${totalInvestedInTop10} / ${investedRows.length}` : "—"}
+          </span>
+          <span className="stat-sub">
+            {user ? "across 8 category boards" : "Sign in to track"}
+          </span>
         </div>
 
-        <div className="card kpi-card">
-          <div className="kpi-top">
-            <span className="kpi-label">Top Invested Performer</span>
-            <Trophy size={16} className="kpi-icon pos" />
-          </div>
-          <div className="kpi-value pos">
-            {bestInvested ? formatPct(bestInvested.selectedVal) : "—"}
-          </div>
-          <div className="kpi-sub truncate" title={bestInvested?.name}>
-            {bestInvested ? bestInvested.name : "No invested funds match filters"}
-          </div>
-        </div>
-
-        <div className="card kpi-card">
-          <div className="kpi-top">
-            <span className="kpi-label">Active Ranking Metric</span>
-            <TrendingUp size={16} className="kpi-icon" />
-          </div>
-          <div className="kpi-value kpi-value-sm">{metricLabel}</div>
-          <div className="kpi-sub">
-            Horizon: <strong>{periodLabel}</strong> • Click any fund for drill-down
-          </div>
-        </div>
-      </section>
-
-      {/* Invested Mutual Fund Status (Full-Width Hero Card) */}
-      <section className="invested-section">
-        <div className="section-toolbar">
-          <div>
-            <h2>Invested Mutual Fund Status</h2>
-            <p className="muted-text">
-              Click the star on any fund across the dashboard to customize your watchlist.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="reset-btn"
-            onClick={resetInvestedToDefault}
-            title="Restore the default 14 invested funds from Tableau"
+        <div className="stat-cell">
+          <span className="stat-label">
+            Avg Watchlist {metricLabel} ({periodLabel})
+          </span>
+          <span
+            className={`stat-value ${
+              avgInvestedReturn === null ? "muted" : avgInvestedReturn >= 0 ? "pos" : "neg"
+            }`}
           >
-            <RotateCcw size={13} /> Reset to 14 Default Funds
-          </button>
+            {user ? formatPct(avgInvestedReturn) : "—"}
+          </span>
+          <span className="stat-sub">
+            {user ? "equal-weighted watchlist" : "Personal to your account"}
+          </span>
         </div>
 
-        <LeaderboardCard
-          title={`Invested Mutual Funds (${investedRows.length})`}
-          subtitle={`Ranked by ${metricLabel} (${periodLabel}) • ▲ positive / ▼ negative`}
-          rows={investedRows}
-          totalInCategory={investedRows.length}
-          metricLabel={metricLabel}
-          periodLabel={periodLabel}
-          highlightAll
-        />
+        <div className="stat-cell">
+          <span className="stat-label">Top Watchlist Fund</span>
+          <span className={`stat-value ${bestInvested ? "pos" : "muted"}`}>
+            {bestInvested ? formatPct(bestInvested.selectedVal) : "—"}
+          </span>
+          <span className="stat-sub" title={bestInvested?.name}>
+            {bestInvested ? bestInvested.name : user ? "No funds registered yet" : "Sign in to track"}
+          </span>
+        </div>
       </section>
 
-      {/* 8 Category Leaderboards Grid */}
+      {/* Personal Watchlist Performance (blank until signed in & funds registered) */}
       <section>
-        <div className="section-toolbar">
+        <div className="section-head">
           <div>
-            <h2>Category Leaderboards</h2>
-            <p className="muted-text">
-              Top 10 performers per category plus any invested funds outside Top 10 (▲ Top 10, ▼ Outside Top 10).
-            </p>
+            <h2>Watchlist Performance</h2>
+            <span className="section-sub">
+              {user
+                ? `Synced to ${user.email}`
+                : "Sign in with Gmail to register and track your funds"}
+            </span>
+          </div>
+          {user && investedRows.length > 0 && (
+            <button type="button" className="btn" onClick={clearWatchlist}>
+              <Trash2 size={13} /> Clear Watchlist
+            </button>
+          )}
+        </div>
+
+        {!user ? (
+          <div className="surface auth-empty">
+            <div className="auth-empty-text">
+              <strong>Track your personal mutual funds</strong>
+              <span>
+                Sign in with your Google account to register your funds and sync your watchlist across devices.
+              </span>
+            </div>
+            <button type="button" className="btn btn-primary" onClick={signInWithGoogle}>
+              <LogIn size={14} /> Sign in with Google
+            </button>
+          </div>
+        ) : investedRows.length === 0 ? (
+          <div className="surface auth-empty">
+            <div className="auth-empty-text">
+              <strong>No funds in your watchlist yet</strong>
+              <span>
+                Click the <Star size={12} style={{ verticalAlign: "-1px" }} /> icon next to any fund in Category Leaders or Screener to register it to your account.
+              </span>
+            </div>
+          </div>
+        ) : (
+          <LeaderboardCard
+            title={`My Funds (${investedRows.length})`}
+            rows={investedRows}
+            totalInCategory={investedRows.length}
+            metricLabel={metricLabel}
+            periodLabel={periodLabel}
+            highlightAll
+          />
+        )}
+      </section>
+
+      {/* 8 Category Leaderboards */}
+      <section>
+        <div className="section-head">
+          <div>
+            <h2>Category Leaders</h2>
+            <span className="section-sub">
+              Top 10 per category{user ? " plus your starred funds" : ""}
+            </span>
           </div>
         </div>
 
-        <div className="leaders-grid">
+        <div className="grid-2">
           {categoryBoards.map((board) => (
             <LeaderboardCard
               key={board.id}

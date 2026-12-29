@@ -4,8 +4,11 @@ import PlotlyChart from "./PlotlyChart";
 import { useFilters } from "../state/FiltersContext";
 import { METRICS, PERIOD_SHORT, formatNav, formatPct } from "../lib/fundLogic";
 
+/**
+ * Right-side slide-over drawer for inspecting any mutual fund in depth.
+ */
 export default function FundDetailModal() {
-  const { selectedFund, setSelectedFund, investedSet, toggleInvested, rankHistory, metricKey } =
+  const { selectedFund, setSelectedFund, investedSet, toggleInvested, rankHistory, metricKey, theme } =
     useFilters();
 
   if (!selectedFund) return null;
@@ -14,6 +17,8 @@ export default function FundDetailModal() {
   const navSeries = rankHistory?.navSeries?.[selectedFund.name] || [];
   const activeMetric = METRICS.find((m) => m.key === metricKey) || METRICS[3];
   const activeArr = selectedFund[metricKey] || [];
+  const barPos = theme === "dark" ? "#818cf8" : "#4338ca";
+  const barNeg = theme === "dark" ? "#475569" : "#94a3b8";
 
   const horizonBarData = [
     {
@@ -22,7 +27,7 @@ export default function FundDetailModal() {
       y: activeArr.map((v) => v ?? 0),
       marker: {
         color: activeArr.map((v) =>
-          v === null ? "rgba(148,163,184,0.3)" : v >= 0 ? "#10b981" : "#ef4444"
+          v === null ? "rgba(113,113,122,0.2)" : v >= 0 ? barPos : barNeg
         ),
       },
       text: activeArr.map((v) => formatPct(v)),
@@ -39,65 +44,61 @@ export default function FundDetailModal() {
             mode: "lines",
             x: navSeries.map((p) => p.d),
             y: navSeries.map((p) => p.v),
-            line: { color: "#6366f1", width: 2.5 },
+            line: { color: barPos, width: 2 },
             fill: "tozeroy",
-            fillcolor: "rgba(99, 102, 241, 0.10)",
+            fillcolor: theme === "dark" ? "rgba(129, 140, 248, 0.10)" : "rgba(67, 56, 202, 0.08)",
             hovertemplate: "%{x}<br>NAV: ₹%{y:.2f}<extra></extra>",
           },
         ]
       : null;
 
   return (
-    <div className="modal-backdrop" onClick={() => setSelectedFund(null)}>
-      <div className="modal-panel card" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
+    <div className="drawer-backdrop" onClick={() => setSelectedFund(null)}>
+      <aside className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-head">
           <div>
-            <div className="modal-title-row">
-              <h2>{selectedFund.name}</h2>
-              <button
-                type="button"
-                className={`pill-star-btn ${isInvested ? "starred" : ""}`}
-                onClick={() => toggleInvested(selectedFund.name)}
-              >
-                <Star size={14} fill={isInvested ? "currentColor" : "none"} />
-                {isInvested ? "Invested" : "Add to Invested"}
-              </button>
-            </div>
-            <p className="modal-meta">
-              {selectedFund.fh} • {selectedFund.ac} • {selectedFund.cat} •{" "}
-              {selectedFund.ip} ({selectedFund.pt}) • Age: {selectedFund.age} • Scheme #
-              {selectedFund.id}
+            <h2>{selectedFund.name}</h2>
+            <p className="section-sub" style={{ marginTop: 4 }}>
+              {selectedFund.fh} · {selectedFund.cat} · {selectedFund.ip} ({selectedFund.pt}) · Age{" "}
+              {selectedFund.age}
             </p>
           </div>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setSelectedFund(null)}
-            aria-label="Close"
-          >
-            <X size={18} />
-          </button>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => toggleInvested(selectedFund.name)}
+            >
+              <Star
+                size={14}
+                fill={isInvested ? "currentColor" : "none"}
+                style={{ color: isInvested ? "var(--star)" : undefined }}
+              />
+              {isInvested ? "Invested" : "Watch"}
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setSelectedFund(null)}
+              aria-label="Close"
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
-        <div className="modal-kpis">
-          <div className="mini-kpi">
-            <span>Latest NAV</span>
+        <div className="drawer-kpis">
+          <div className="drawer-kpi">
+            <span>Latest NAV ({selectedFund.navDt || "—"})</span>
             <strong>{formatNav(selectedFund.nav)}</strong>
-            <small>{selectedFund.navDt || "—"}</small>
           </div>
-          <div className="mini-kpi">
+          <div className="drawer-kpi">
             <span>1Y SIP XIRR</span>
             <strong className={(selectedFund.xirr?.[3] ?? 0) >= 0 ? "pos" : "neg"}>
               {formatPct(selectedFund.xirr?.[3])}
             </strong>
           </div>
-          <div className="mini-kpi">
-            <span>3Y SIP XIRR</span>
-            <strong className={(selectedFund.xirr?.[4] ?? 0) >= 0 ? "pos" : "neg"}>
-              {formatPct(selectedFund.xirr?.[4])}
-            </strong>
-          </div>
-          <div className="mini-kpi">
+          <div className="drawer-kpi">
             <span>5Y CAGR</span>
             <strong className={(selectedFund.cagr?.[5] ?? 0) >= 0 ? "pos" : "neg"}>
               {formatPct(selectedFund.cagr?.[5])}
@@ -105,67 +106,75 @@ export default function FundDetailModal() {
           </div>
         </div>
 
-        <h4 className="section-heading">Full Return Matrix (All Metrics × Horizons)</h4>
-        <div className="table-scroll">
-          <table className="data-table compact">
-            <thead>
-              <tr>
-                <th>Metric</th>
-                {PERIOD_SHORT.map((p) => (
-                  <th key={p} className="num">
-                    {p}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {METRICS.map((m) => (
-                <tr key={m.key} className={m.key === metricKey ? "invested-row" : ""}>
-                  <td>
-                    <strong>{m.label}</strong>
-                  </td>
-                  {(selectedFund[m.key] || []).map((v, i) => (
-                    <td
-                      key={i}
-                      className={`num ${v === null ? "muted-cell" : v >= 0 ? "pos" : "neg"}`}
-                    >
-                      {formatPct(v)}
-                    </td>
+        <div>
+          <h4 style={{ fontSize: 12, textTransform: "uppercase", color: "var(--muted)", marginBottom: 8 }}>
+            Return Matrix
+          </h4>
+          <div className="surface table-scroll">
+            <table className="fin-table">
+              <thead>
+                <tr>
+                  <th>Metric</th>
+                  {PERIOD_SHORT.map((p) => (
+                    <th key={p} className="num">
+                      {p}
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {METRICS.map((m) => (
+                  <tr key={m.key} style={{ cursor: "default" }}>
+                    <td style={{ fontWeight: 500, whiteSpace: "nowrap" }}>{m.label}</td>
+                    {(selectedFund[m.key] || []).map((v, i) => (
+                      <td
+                        key={i}
+                        className={`num ret-val ${v === null ? "muted" : v >= 0 ? "pos" : "neg"}`}
+                      >
+                        {formatPct(v)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
 
-        <div className="modal-charts-grid">
-          <div>
-            <h4 className="section-heading">{activeMetric.label} Across Horizons</h4>
+        <div>
+          <h4 style={{ fontSize: 12, textTransform: "uppercase", color: "var(--muted)", marginBottom: 8 }}>
+            {activeMetric.label} by Horizon
+          </h4>
+          <div className="surface" style={{ padding: "8px 10px" }}>
             <PlotlyChart
               data={horizonBarData}
               layout={{
-                margin: { t: 24, r: 16, b: 36, l: 48 },
+                margin: { t: 22, r: 12, b: 32, l: 44 },
                 yaxis: { ticksuffix: "%" },
               }}
-              style={{ height: "240px" }}
+              style={{ height: "220px" }}
             />
           </div>
+        </div>
 
-          {navLineData && (
-            <div>
-              <h4 className="section-heading">3-Year Operational NAV Trend</h4>
+        {navLineData && (
+          <div>
+            <h4 style={{ fontSize: 12, textTransform: "uppercase", color: "var(--muted)", marginBottom: 8 }}>
+              3-Year NAV Trend
+            </h4>
+            <div className="surface" style={{ padding: "8px 10px" }}>
               <PlotlyChart
                 data={navLineData}
                 layout={{
-                  margin: { t: 24, r: 16, b: 36, l: 55 },
+                  margin: { t: 16, r: 12, b: 32, l: 54 },
                   yaxis: { tickprefix: "₹" },
                 }}
-                style={{ height: "240px" }}
+                style={{ height: "220px" }}
               />
             </div>
-          )}
-        </div>
-      </div>
+          </div>
+        )}
+      </aside>
     </div>
   );
 }

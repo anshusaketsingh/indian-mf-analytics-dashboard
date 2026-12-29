@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { Download, Star, ArrowUpDown } from "lucide-react";
+import { Download, Star, ArrowUpDown, X } from "lucide-react";
+import PlotlyChart from "../components/PlotlyChart";
 import { useFilters } from "../state/FiltersContext";
 import {
   METRICS,
@@ -10,7 +11,16 @@ import {
   rankFunds,
 } from "../lib/fundLogic";
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 40;
+const COMPARE_LIGHT = ["#1e1b4b", "#4338ca", "#818cf8", "#c7d2fe"];
+const COMPARE_DARK = ["#e0e7ff", "#a5b4fc", "#6366f1", "#3730a3"];
+const DISPLAY_PERIODS = [
+  { label: "6M", idx: 2 },
+  { label: "1Y", idx: 3 },
+  { label: "3Y", idx: 4 },
+  { label: "5Y", idx: 5 },
+  { label: "10Y", idx: 6 },
+];
 
 export default function DetailsPage() {
   const {
@@ -20,29 +30,31 @@ export default function DetailsPage() {
     investedSet,
     toggleInvested,
     setSelectedFund,
+    theme,
   } = useFilters();
 
-  const [assetClassFilter, setAssetClassFilter] = useState("All");
+  const compareColors = theme === "dark" ? COMPARE_DARK : COMPARE_LIGHT;
+
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [fundHouseFilter, setFundHouseFilter] = useState("All");
   const [investedOnly, setInvestedOnly] = useState(false);
-  const [sortCol, setSortCol] = useState("selected"); // 'selected' | 'name' | 'nav' | 'age' | 'p0'..'p7'
+  const [sortCol, setSortCol] = useState("selected");
   const [sortDir, setSortDir] = useState("desc");
   const [page, setPage] = useState(1);
+
+  const [compareIds, setCompareIds] = useState([]);
+  const [showCompare, setShowCompare] = useState(false);
 
   const metricLabel = METRICS.find((m) => m.key === metricKey)?.label || "SIP XIRR";
 
   const filterOptions = useMemo(() => {
-    const ac = new Set();
     const cat = new Set();
     const fh = new Set();
     for (const f of filteredFunds) {
-      ac.add(f.ac);
       cat.add(f.cat);
       fh.add(f.fh);
     }
     return {
-      assetClasses: ["All", ...Array.from(ac).sort()],
       categories: ["All", ...Array.from(cat).sort()],
       fundHouses: ["All", ...Array.from(fh).sort()],
     };
@@ -50,7 +62,6 @@ export default function DetailsPage() {
 
   const rankedRows = useMemo(() => {
     const sub = filteredFunds.filter((f) => {
-      if (assetClassFilter !== "All" && f.ac !== assetClassFilter) return false;
       if (categoryFilter !== "All" && f.cat !== categoryFilter) return false;
       if (fundHouseFilter !== "All" && f.fh !== fundHouseFilter) return false;
       if (investedOnly && !investedSet.has(f.name)) return false;
@@ -66,22 +77,15 @@ export default function DetailsPage() {
     ranked.sort((a, b) => {
       if (sortCol === "name") return a.name.localeCompare(b.name) * dir;
       if (sortCol === "nav") return ((a.nav ?? -1) - (b.nav ?? -1)) * dir;
-      if (sortCol === "age") return ((a.ageM ?? -1) - (b.ageM ?? -1)) * dir;
       if (sortCol.startsWith("p")) {
         const idx = Number(sortCol.slice(1));
-        const av = a.metricValues[idx] ?? -50000;
-        const bv = b.metricValues[idx] ?? -50000;
-        return (av - bv) * dir;
+        return ((a.metricValues[idx] ?? -50000) - (b.metricValues[idx] ?? -50000)) * dir;
       }
-      const av = a.selectedVal ?? -50000;
-      const bv = b.selectedVal ?? -50000;
-      return (av - bv) * dir;
+      return ((a.selectedVal ?? -50000) - (b.selectedVal ?? -50000)) * dir;
     });
-
     return ranked;
   }, [
     filteredFunds,
-    assetClassFilter,
     categoryFilter,
     fundHouseFilter,
     investedOnly,
@@ -91,6 +95,23 @@ export default function DetailsPage() {
     sortCol,
     sortDir,
   ]);
+
+  const compareFunds = useMemo(() => {
+    const byId = new Map(filteredFunds.map((f) => [f.id, f]));
+    return compareIds.map((id) => byId.get(id)).filter(Boolean);
+  }, [compareIds, filteredFunds]);
+
+  const toggleCompare = (id) => {
+    setCompareIds((prev) => {
+      if (prev.includes(id)) {
+        const next = prev.filter((x) => x !== id);
+        if (next.length === 0) setShowCompare(false);
+        return next;
+      }
+      if (prev.length >= 4) return prev;
+      return [...prev, id];
+    });
+  };
 
   const totalPages = Math.max(1, Math.ceil(rankedRows.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -108,180 +129,244 @@ export default function DetailsPage() {
 
   return (
     <div className="page-stack">
-      <div className="card details-controls">
-        <div className="details-filters">
-          <div className="filter-group">
-            <label className="filter-label">Asset Class</label>
-            <select
-              className="select-input"
-              value={assetClassFilter}
-              onChange={(e) => {
-                setAssetClassFilter(e.target.value);
-                setPage(1);
-              }}
-            >
-              {filterOptions.assetClasses.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
+      {/* Clean Single-Row Screener Toolbar */}
+      <div className="control-bar">
+        <div className="control-left">
+          <select
+            className="select-clean"
+            value={categoryFilter}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="All">All Categories</option>
+            {filterOptions.categories.slice(1).map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
 
-          <div className="filter-group">
-            <label className="filter-label">Fund Category</label>
-            <select
-              className="select-input"
-              value={categoryFilter}
-              onChange={(e) => {
-                setCategoryFilter(e.target.value);
-                setPage(1);
-              }}
-            >
-              {filterOptions.categories.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
+          <select
+            className="select-clean"
+            value={fundHouseFilter}
+            onChange={(e) => {
+              setFundHouseFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="All">All AMCs</option>
+            {filterOptions.fundHouses.slice(1).map((fh) => (
+              <option key={fh} value={fh}>
+                {fh}
+              </option>
+            ))}
+          </select>
 
-          <div className="filter-group">
-            <label className="filter-label">Fund House (AMC)</label>
-            <select
-              className="select-input"
-              value={fundHouseFilter}
-              onChange={(e) => {
-                setFundHouseFilter(e.target.value);
-                setPage(1);
-              }}
-            >
-              {filterOptions.fundHouses.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="filter-group checkbox-group">
-            <label className="checkbox-label">
-              <input
-                type="checkbox"
-                checked={investedOnly}
-                onChange={(e) => {
-                  setInvestedOnly(e.target.checked);
-                  setPage(1);
-                }}
-              />
-              Invested Only
-            </label>
-          </div>
+          <button
+            type="button"
+            className={`chip ${investedOnly ? "active" : ""}`}
+            onClick={() => {
+              setInvestedOnly((v) => !v);
+              setPage(1);
+            }}
+          >
+            ★ Invested Only
+          </button>
         </div>
 
-        <div className="details-actions">
-          <span className="muted-text">
-            Showing <strong>{rankedRows.length.toLocaleString()}</strong> funds ({metricLabel})
+        <div className="control-right">
+          <span className="section-sub">
+            {rankedRows.length.toLocaleString()} funds
           </span>
           <button
             type="button"
-            className="primary-btn"
+            className="btn"
             onClick={() => exportRowsToCsv(rankedRows, metricLabel)}
           >
-            <Download size={14} /> Export CSV
+            <Download size={13} /> CSV
           </button>
         </div>
       </div>
 
-      <div className="card">
+      {/* Minimal Compare Tray */}
+      {compareFunds.length > 0 && (
+        <div className="compare-bar">
+          <div className="chip-row">
+            <strong style={{ fontSize: 12.5 }}>Compare ({compareFunds.length}/4):</strong>
+            {compareFunds.map((f) => (
+              <span key={f.id} className="chip">
+                {f.name}
+                <button
+                  type="button"
+                  onClick={() => toggleCompare(f.id)}
+                  style={{ border: "none", background: "none", cursor: "pointer", padding: 0, display: "inline-flex", color: "inherit" }}
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+          <div className="control-right">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setCompareIds([]);
+                setShowCompare(false);
+              }}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setShowCompare((s) => !s)}
+            >
+              {showCompare ? "Hide Chart" : "Compare"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showCompare && compareFunds.length > 0 && (
+        <div className="surface surface-padded">
+          <div className="section-head">
+            <h3>{metricLabel} Comparison</h3>
+            <span className="section-sub">1M through 20Y</span>
+          </div>
+          <PlotlyChart
+            data={compareFunds.map((f, idx) => ({
+              type: "bar",
+              name: f.name,
+              x: PERIOD_SHORT,
+              y: (f[metricKey] || []).map((v) => v ?? null),
+              marker: { color: compareColors[idx % compareColors.length] },
+              hovertemplate: "<b>" + f.name + "</b><br>%{x}: %{y:.2f}%<extra></extra>",
+            }))}
+            layout={{
+              barmode: "group",
+              yaxis: { ticksuffix: "%" },
+              legend: { orientation: "h", y: -0.2 },
+              margin: { t: 10, r: 16, b: 64, l: 48 },
+            }}
+            style={{ height: "290px" }}
+          />
+        </div>
+      )}
+
+      {/* Spacious Screener Table (key horizons only; click row for full drawer) */}
+      <div className="surface">
         <div className="table-scroll">
-          <table className="data-table">
+          <table className="fin-table">
             <thead>
               <tr>
-                <th style={{ width: 52 }}>Rank</th>
+                <th style={{ width: 34 }} />
+                <th style={{ width: 46 }}>#</th>
                 <th className="sortable" onClick={() => handleSort("name")}>
-                  Mutual Fund <ArrowUpDown size={12} />
+                  Mutual Fund <ArrowUpDown size={11} />
                 </th>
                 <th>Category</th>
-                <th className="sortable" onClick={() => handleSort("age")}>
-                  Age <ArrowUpDown size={12} />
-                </th>
                 <th className="num sortable" onClick={() => handleSort("nav")}>
-                  NAV <ArrowUpDown size={12} />
+                  NAV <ArrowUpDown size={11} />
                 </th>
-                {PERIOD_SHORT.map((p, idx) => (
+                {DISPLAY_PERIODS.map((p) => (
                   <th
-                    key={p}
-                    className={`num sortable ${idx === periodIndex ? "active-col" : ""}`}
-                    onClick={() => handleSort(`p${idx}`)}
+                    key={p.label}
+                    className="num sortable"
+                    onClick={() => handleSort(`p${p.idx}`)}
+                    style={
+                      p.idx === periodIndex
+                        ? { color: "var(--text)", textDecoration: "underline", textUnderlineOffset: 4 }
+                        : undefined
+                    }
                   >
-                    {p} <ArrowUpDown size={11} />
+                    {p.label}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {pageRows.map((r) => (
-                <tr
-                  key={`${r.id}-${r.name}`}
-                  className={r.isInvested ? "invested-row" : ""}
-                  onClick={() => setSelectedFund(r)}
-                >
-                  <td className="rank-cell">
-                    <span className={`rank-pill ${r.rank <= 3 ? "top3" : ""}`}>{r.rank}</span>
-                  </td>
-                  <td className="fund-name-cell">
-                    <button
-                      type="button"
-                      className={`star-btn ${r.isInvested ? "starred" : ""}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleInvested(r.name);
-                      }}
-                    >
-                      <Star size={13} fill={r.isInvested ? "currentColor" : "none"} />
-                    </button>
-                    <div>
-                      <div className="fund-name-text">{r.name}</div>
-                      <div className="fund-sub-text">
-                        {r.fh} • {r.ip} ({r.pt})
-                      </div>
-                    </div>
-                  </td>
-                  <td className="muted-cell">{r.cat}</td>
-                  <td className="muted-cell">{r.age}</td>
-                  <td className="num">{formatNav(r.nav)}</td>
-                  {r.metricValues.map((v, idx) => (
-                    <td
-                      key={idx}
-                      className={`num ${idx === periodIndex ? "active-col" : ""} ${
-                        v === null ? "muted-cell" : v >= 0 ? "pos" : "neg"
-                      }`}
-                    >
-                      {formatPct(v)}
+              {pageRows.map((r) => {
+                const isChecked = compareIds.includes(r.id);
+                return (
+                  <tr
+                    key={`${r.id}-${r.name}`}
+                    className={r.isInvested ? "is-invested" : ""}
+                    onClick={() => setSelectedFund(r)}
+                  >
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        disabled={!isChecked && compareIds.length >= 4}
+                        onChange={() => toggleCompare(r.id)}
+                        style={{ cursor: "pointer" }}
+                      />
                     </td>
-                  ))}
-                </tr>
-              ))}
+                    <td>
+                      <span className={`rank-num ${r.rank <= 3 ? "top" : ""}`}>
+                        {r.rank}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="fund-cell">
+                        <button
+                          type="button"
+                          className={`star-btn ${r.isInvested ? "starred" : ""}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleInvested(r.name);
+                          }}
+                        >
+                          <Star size={13} fill={r.isInvested ? "currentColor" : "none"} />
+                        </button>
+                        <div>
+                          <div className="fund-title">{r.name}</div>
+                          <div className="fund-meta">
+                            {r.fh} · {r.age}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="muted">{r.cat}</td>
+                    <td className="num">{formatNav(r.nav)}</td>
+                    {DISPLAY_PERIODS.map((p) => {
+                      const v = r.metricValues[p.idx];
+                      return (
+                        <td
+                          key={p.label}
+                          className={`num ret-val ${
+                            v === null || v === undefined ? "muted" : v >= 0 ? "pos" : "neg"
+                          }`}
+                        >
+                          {formatPct(v)}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
 
-        <div className="pagination">
+        <div className="pager">
           <button
             type="button"
-            className="reset-btn"
+            className="btn"
             disabled={safePage <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
           >
             Previous
           </button>
-          <span className="muted-text">
+          <span>
             Page <strong>{safePage}</strong> of <strong>{totalPages}</strong>
           </span>
           <button
             type="button"
-            className="reset-btn"
+            className="btn"
             disabled={safePage >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
           >

@@ -38,6 +38,15 @@ npm install
 npm run dev
 ```
 
+## Setting Up Gmail Watchlist Sync (Firebase Spark — Free)
+
+1. Go to https://console.firebase.google.com → **Create a project** (Spark free plan).
+2. **Authentication → Sign-in method**: Enable **Google**, and under **Settings → Authorized domains**, add `localhost` and `anshusaketsingh.github.io`.
+3. **Firestore Database → Create database** (Production mode) → paste the rules from `firestore.rules` into the **Rules** tab and publish.
+4. **Project Settings → Your apps → Web (`</>`)**: Copy the 6 Firebase config values:
+   - **Locally**: copy `frontend/.env.example` to `frontend/.env.local` and paste the values.
+   - **GitHub Pages**: add those 6 values under **Repo Settings → Secrets and variables → Actions → Variables** (`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`).
+
 ## Deploying to GitHub Pages
 
 1. Create a new GitHub repository (e.g., `indian-mf-analytics-dashboard`) and push `main`.

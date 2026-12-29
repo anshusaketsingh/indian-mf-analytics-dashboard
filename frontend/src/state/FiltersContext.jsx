@@ -1,12 +1,13 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { PERIODS } from "../lib/fundLogic";
+import { useAuth } from "./AuthContext";
 
 const FiltersContext = createContext(null);
-
-const WATCHLIST_KEY = "imf_invested_watchlist_v1";
 const THEME_KEY = "imf_theme_v1";
 
 export function FiltersProvider({ children }) {
+  const { watchlist, toggleWatchlistFund, clearWatchlist } = useAuth();
+
   const [manifest, setManifest] = useState(null);
   const [funds, setFunds] = useState([]);
   const [rankHistory, setRankHistory] = useState(null);
@@ -14,8 +15,8 @@ export function FiltersProvider({ children }) {
   const [error, setError] = useState(null);
 
   // Tableau Parameters (default: 1 Year, SIP XIRR)
-  const [periodIndex, setPeriodIndex] = useState(3); // "1 Year"
-  const [metricKey, setMetricKey] = useState("xirr"); // "SIP XIRR"
+  const [periodIndex, setPeriodIndex] = useState(3);
+  const [metricKey, setMetricKey] = useState("xirr");
 
   // Global Filters (matching Tableau defaults: Direct+ETF, Growth, Age >= 7 months)
   const [investmentPlans, setInvestmentPlans] = useState(["Direct", "ETF"]);
@@ -32,9 +33,6 @@ export function FiltersProvider({ children }) {
       return "light";
     }
   });
-
-  // Customizable Invested Watchlist (initialized from Tableau's 14 funds)
-  const [investedList, setInvestedList] = useState(null);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -67,19 +65,6 @@ export function FiltersProvider({ children }) {
         setManifest(mData);
         setFunds(fData);
         setRankHistory(rData);
-
-        let saved = null;
-        try {
-          const raw = localStorage.getItem(WATCHLIST_KEY);
-          if (raw) saved = JSON.parse(raw);
-        } catch {
-          saved = null;
-        }
-        setInvestedList(
-          Array.isArray(saved) && saved.length > 0
-            ? saved
-            : mData.default_invested_funds || []
-        );
       } catch (err) {
         if (!cancelled) setError(err.message || "Error loading dashboard data");
       } finally {
@@ -92,32 +77,8 @@ export function FiltersProvider({ children }) {
     };
   }, []);
 
-  const investedSet = useMemo(() => new Set(investedList || []), [investedList]);
-
-  const toggleInvested = (fundName) => {
-    setInvestedList((prev) => {
-      const next = new Set(prev || []);
-      if (next.has(fundName)) next.delete(fundName);
-      else next.add(fundName);
-      const arr = Array.from(next).sort();
-      try {
-        localStorage.setItem(WATCHLIST_KEY, JSON.stringify(arr));
-      } catch {
-        /* ignore */
-      }
-      return arr;
-    });
-  };
-
-  const resetInvestedToDefault = () => {
-    const defaults = manifest?.default_invested_funds || [];
-    setInvestedList(defaults);
-    try {
-      localStorage.removeItem(WATCHLIST_KEY);
-    } catch {
-      /* ignore */
-    }
-  };
+  // Watchlist is tied strictly to the signed-in Gmail user (empty when signed out)
+  const investedSet = useMemo(() => new Set(watchlist || []), [watchlist]);
 
   const filteredFunds = useMemo(() => {
     const ipSet = new Set(investmentPlans);
@@ -127,7 +88,6 @@ export function FiltersProvider({ children }) {
       if (ipSet.size > 0 && !ipSet.has(f.ip)) return false;
       if (ptSet.size > 0 && !ptSet.has(f.pt)) return false;
       if (minAgeMonths > 0 && (f.ageM === null || f.ageM < minAgeMonths)) {
-        // Keep invested funds visible even if age is missing
         if (!investedSet.has(f.name)) return false;
       }
       if (
@@ -164,8 +124,8 @@ export function FiltersProvider({ children }) {
     searchQuery,
     setSearchQuery,
     investedSet,
-    toggleInvested,
-    resetInvestedToDefault,
+    toggleInvested: toggleWatchlistFund,
+    clearWatchlist,
     selectedFund,
     setSelectedFund,
     theme,

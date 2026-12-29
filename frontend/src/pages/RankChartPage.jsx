@@ -1,89 +1,100 @@
 import React, { useMemo, useState } from "react";
+import { LogIn, Star } from "lucide-react";
 import PlotlyChart from "../components/PlotlyChart";
+import { useAuth } from "../state/AuthContext";
 import { useFilters } from "../state/FiltersContext";
+import { METRICS, formatPct, rankFunds } from "../lib/fundLogic";
 
-const PALETTE = [
-  "#6366f1", "#10b981", "#f59e0b", "#ef4444", "#06b6d4",
-  "#8b5cf6", "#ec4899", "#14b8a6", "#f97316", "#3b82f6",
-  "#84cc16", "#a855f7", "#e11d48", "#0ea5e9",
+// Cohesive monochrome indigo-slate ramp (deepest -> softest)
+const MONO_LIGHT = [
+  "#1e1b4b", "#312e81", "#3730a3", "#4338ca", "#4f46e5",
+  "#5b52e8", "#6366f1", "#7578f4", "#818cf8", "#949ffa",
+  "#a5b4fc", "#b6c3fd", "#c7d2fe", "#dbe2fe",
 ];
 
+const MONO_DARK = [
+  "#e0e7ff", "#c7d2fe", "#b4c1fd", "#a5b4fc", "#92a3fa",
+  "#818cf8", "#727cf5", "#6366f1", "#5758ea", "#4f46e5",
+  "#4338ca", "#3730a3", "#312e81", "#272566",
+];
+
+function stdDev(nums) {
+  if (!nums || nums.length < 2) return null;
+  const mean = nums.reduce((a, b) => a + b, 0) / nums.length;
+  const v = nums.reduce((acc, x) => acc + (x - mean) ** 2, 0) / (nums.length - 1);
+  return Math.sqrt(v);
+}
+
+function formatINR(val) {
+  if (val === null || val === undefined || Number.isNaN(val)) return "—";
+  if (Math.abs(val) >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
+  if (Math.abs(val) >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
+  return `₹${Math.round(val).toLocaleString("en-IN")}`;
+}
+
 export default function RankChartPage() {
-  const { rankHistory } = useFilters();
-  const [selectedNames, setSelectedNames] = useState(null);
+  const { user, signInWithGoogle } = useAuth();
+  const { filteredFunds, rankHistory, investedSet, metricKey, periodIndex, periodLabel, theme } =
+    useFilters();
 
-  const fundNames = useMemo(
-    () => Object.keys(rankHistory?.rankSeries || {}).sort(),
-    [rankHistory]
-  );
+  const palette = theme === "dark" ? MONO_DARK : MONO_LIGHT;
+  const accentPrimary = theme === "dark" ? "#a5b4fc" : "#3730a3";
 
-  const activeSet = useMemo(() => {
-    if (!selectedNames) return new Set(fundNames);
-    return new Set(selectedNames);
-  }, [selectedNames, fundNames]);
+  const [tab, setTab] = useState("rebased");
+  const [sipMonthly, setSipMonthly] = useState(10000);
 
-  const toggleFund = (name) => {
-    setSelectedNames((prev) => {
-      const cur = new Set(prev || fundNames);
-      if (cur.has(name)) {
-        if (cur.size === 1) return Array.from(cur);
-        cur.delete(name);
-      } else {
-        cur.add(name);
-      }
-      return Array.from(cur);
-    });
-  };
+  const metricLabel = METRICS.find((m) => m.key === metricKey)?.label || "SIP XIRR";
 
-  // 1. Tableau `Invested Mutual Fund Rank Chart` (12M MoM Growth Dense Rank Bump Chart)
-  const rankTraces = useMemo(() => {
+  const investedMeta = useMemo(() => {
+    if (!user || investedSet.size === 0) return [];
+    const onlyInv = filteredFunds.filter((f) => investedSet.has(f.name));
+    return rankFunds(onlyInv, metricKey, periodIndex, investedSet);
+  }, [user, filteredFunds, investedSet, metricKey, periodIndex]);
+
+  // Only show history series for funds currently in the user's watchlist
+  const fundNames = useMemo(() => {
+    const available = Object.keys(rankHistory?.rankSeries || {});
+    return available.filter((n) => investedSet.has(n)).sort();
+  }, [rankHistory, investedSet]);
+
+  const categoryBreakdown = useMemo(() => {
+    const counts = new Map();
+    for (const f of investedMeta) counts.set(f.cat, (counts.get(f.cat) || 0) + 1);
+    const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+    return { labels: entries.map(([k]) => k), values: entries.map(([, v]) => v) };
+  }, [investedMeta]);
+
+  const sipSim = useMemo(() => {
+    const rows = investedMeta
+      .filter((f) => typeof f.sip?.[4] === "number")
+      .map((f) => {
+        const inv = sipMonthly * 36;
+        const val = inv * (1 + f.sip[4] / 100);
+        return { name: f.name, inv, val, gain: val - inv, xirr: f.xirr?.[4] };
+      })
+      .sort((a, b) => b.val - a.val);
+    const totalInv = rows.reduce((a, r) => a + r.inv, 0);
+    const totalVal = rows.reduce((a, r) => a + r.val, 0);
+    return { rows, totalInv, totalVal, totalGain: totalVal - totalInv };
+  }, [investedMeta, sipMonthly]);
+
+  const riskPoints = useMemo(() => {
     const series = rankHistory?.rankSeries || {};
+    const byName = new Map(investedMeta.map((f) => [f.name, f]));
     return fundNames
-      .filter((n) => activeSet.has(n))
-      .map((name, idx) => {
-        const pts = series[name] || [];
-        return {
-          type: "scatter",
-          mode: "lines+markers",
-          name,
-          x: pts.map((p) => p.month),
-          y: pts.map((p) => p.rank),
-          line: { width: 2.5, color: PALETTE[idx % PALETTE.length] },
-          marker: { size: 7 },
-          customdata: pts.map((p) => p.momPct),
-          hovertemplate:
-            "<b>" +
-            name +
-            "</b><br>%{x}<br>Rank: #%{y}<br>MoM Growth: %{customdata:+.2f}%<extra></extra>",
-        };
-      });
-  }, [rankHistory, fundNames, activeSet]);
+      .map((name) => {
+        const mom = (series[name] || []).map((p) => p.momPct).filter((v) => typeof v === "number");
+        const vol = stdDev(mom);
+        const m = byName.get(name);
+        if (vol === null || m?.selectedVal === null || m?.selectedVal === undefined) return null;
+        return { name, vol: Number(vol.toFixed(2)), ret: Number(m.selectedVal.toFixed(2)), cat: m.cat };
+      })
+      .filter(Boolean);
+  }, [rankHistory, investedMeta, fundNames]);
 
-  // 2. 12M MoM Growth % Line Chart
-  const momTraces = useMemo(() => {
-    const series = rankHistory?.rankSeries || {};
-    return fundNames
-      .filter((n) => activeSet.has(n))
-      .map((name, idx) => {
-        const pts = series[name] || [];
-        return {
-          type: "scatter",
-          mode: "lines+markers",
-          name,
-          x: pts.map((p) => p.month),
-          y: pts.map((p) => p.momPct),
-          line: { width: 2, color: PALETTE[idx % PALETTE.length] },
-          marker: { size: 5 },
-          hovertemplate: "<b>" + name + "</b><br>%{x}<br>MoM: %{y:+.2f}%<extra></extra>",
-        };
-      });
-  }, [rankHistory, fundNames, activeSet]);
-
-  // 3. Rebased-to-100 3-Year Operational NAV Comparison
   const rebasedTraces = useMemo(() => {
     const series = rankHistory?.navSeries || {};
     return fundNames
-      .filter((n) => activeSet.has(n))
       .map((name, idx) => {
         const pts = series[name] || [];
         const base = pts[0]?.v;
@@ -94,124 +105,347 @@ export default function RankChartPage() {
           name,
           x: pts.map((p) => p.d),
           y: pts.map((p) => Number(((p.v / base) * 100).toFixed(2))),
-          line: { width: 2, color: PALETTE[idx % PALETTE.length] },
-          hovertemplate:
-            "<b>" + name + "</b><br>%{x}<br>Indexed Value: %{y:.1f}<extra></extra>",
+          line: { width: idx < 3 ? 2.2 : 1.5, color: palette[idx % palette.length] },
+          opacity: idx < 5 ? 0.95 : 0.72,
+          hovertemplate: "<b>" + name + "</b><br>%{x}: %{y:.1f}<extra></extra>",
         };
       })
       .filter(Boolean);
-  }, [rankHistory, fundNames, activeSet]);
+  }, [rankHistory, fundNames, palette]);
 
-  if (fundNames.length === 0) {
+  const rankTraces = useMemo(() => {
+    const series = rankHistory?.rankSeries || {};
+    return fundNames.map((name, idx) => {
+      const pts = series[name] || [];
+      return {
+        type: "scatter",
+        mode: "lines+markers",
+        name,
+        x: pts.map((p) => p.month),
+        y: pts.map((p) => p.rank),
+        line: { width: 1.8, color: palette[idx % palette.length] },
+        marker: { size: 5, color: palette[idx % palette.length] },
+        opacity: 0.85,
+        customdata: pts.map((p) => p.momPct),
+        hovertemplate: "<b>" + name + "</b><br>%{x} · Rank #%{y} (%{customdata:+.2f}%)<extra></extra>",
+      };
+    });
+  }, [rankHistory, fundNames, palette]);
+
+  const heatmap = useMemo(() => {
+    const months = rankHistory?.months || [];
+    const series = rankHistory?.rankSeries || {};
+    const rows = fundNames.map((name) => {
+      const byMonth = new Map((series[name] || []).map((p) => [p.month, p.momPct]));
+      return { name, cells: months.map((m) => (byMonth.has(m) ? byMonth.get(m) : null)) };
+    });
+    return { months, rows };
+  }, [rankHistory, fundNames]);
+
+  const avgReturn = useMemo(() => {
+    const vals = investedMeta.map((f) => f.selectedVal).filter((v) => v !== null);
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  }, [investedMeta]);
+
+  if (!user) {
     return (
-      <div className="card empty-state">
-        No invested fund rank history available in the current data build.
+      <div className="surface auth-empty">
+        <div className="auth-empty-text">
+          <strong>Sign in to view your Portfolio Lab</strong>
+          <span>
+            Connect your Google account and star your mutual funds to unlock Category Allocation, 3-Year SIP simulation, and historical analytics.
+          </span>
+        </div>
+        <button type="button" className="btn btn-primary" onClick={signInWithGoogle}>
+          <LogIn size={14} /> Sign in with Google
+        </button>
+      </div>
+    );
+  }
+
+  if (investedMeta.length === 0) {
+    return (
+      <div className="surface auth-empty">
+        <div className="auth-empty-text">
+          <strong>No funds in your portfolio yet</strong>
+          <span>
+            Star funds using the <Star size={12} style={{ verticalAlign: "-1px" }} /> icon in Leaders or Screener to populate your Portfolio Lab.
+          </span>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="page-stack">
-      <div className="card">
-        <div className="card-header">
-          <div>
-            <h3 className="card-title">Filter Invested Funds</h3>
-            <p className="card-subtitle">
-              Click funds to focus or compare trajectories ({activeSet.size} of {fundNames.length} shown)
-            </p>
-          </div>
-          <button
-            type="button"
-            className="reset-btn"
-            onClick={() => setSelectedNames(null)}
-          >
-            Show All
-          </button>
+      {/* Clean 4-stat Portfolio Strip */}
+      <section className="stat-strip">
+        <div className="stat-cell">
+          <span className="stat-label">Registered Funds</span>
+          <span className="stat-value">{investedMeta.length}</span>
+          <span className="stat-sub">{categoryBreakdown.labels.length} SEBI categories</span>
         </div>
-        <div className="chip-cloud">
-          {fundNames.map((name, idx) => (
-            <button
-              key={name}
-              type="button"
-              className={`chip ${activeSet.has(name) ? "active" : ""}`}
-              style={
-                activeSet.has(name)
-                  ? { borderColor: PALETTE[idx % PALETTE.length] }
-                  : undefined
-              }
-              onClick={() => toggleFund(name)}
+        <div className="stat-cell">
+          <span className="stat-label">Avg {metricLabel} ({periodLabel})</span>
+          <span className={`stat-value ${(avgReturn ?? 0) >= 0 ? "pos" : "neg"}`}>
+            {formatPct(avgReturn)}
+          </span>
+          <span className="stat-sub">equal-weighted</span>
+        </div>
+        <div className="stat-cell">
+          <span className="stat-label">3Y SIP Value ({formatINR(sipMonthly)}/mo each)</span>
+          <span className="stat-value">{formatINR(sipSim.totalVal)}</span>
+          <span className="stat-sub">
+            Invested {formatINR(sipSim.totalInv)} ({sipSim.rows.length} funds)
+          </span>
+        </div>
+        <div className="stat-cell">
+          <span className="stat-label">3Y Net SIP Gain</span>
+          <span className={`stat-value ${sipSim.totalGain >= 0 ? "pos" : "neg"}`}>
+            {sipSim.totalGain >= 0 ? "+" : ""}
+            {formatINR(sipSim.totalGain)}
+          </span>
+          <span className="stat-sub">
+            {sipSim.totalInv > 0 ? formatPct((sipSim.totalGain / sipSim.totalInv) * 100) : "—"}
+          </span>
+        </div>
+      </section>
+
+      {/* Clean 2-Column Allocation & 3Y SIP Simulator */}
+      <section className="grid-2">
+        <div className="surface">
+          <div className="card-head">
+            <h3>Category Allocation</h3>
+            <span className="card-head-meta">{investedMeta.length} funds</span>
+          </div>
+          <div className="surface-padded">
+            <PlotlyChart
+              data={[
+                {
+                  type: "pie",
+                  hole: 0.68,
+                  labels: categoryBreakdown.labels,
+                  values: categoryBreakdown.values,
+                  marker: {
+                    colors: categoryBreakdown.labels.map(
+                      (_, i) => palette[Math.min(palette.length - 1, i * 2)]
+                    ),
+                    line: { color: theme === "dark" ? "#111113" : "#ffffff", width: 2 },
+                  },
+                  textinfo: "percent",
+                  textposition: "inside",
+                  insidetextfont: { size: 11 },
+                  hovertemplate: "<b>%{label}</b><br>%{value} funds (%{percent})<extra></extra>",
+                },
+              ]}
+              layout={{
+                showlegend: true,
+                legend: { orientation: "v", x: 1.02, y: 0.5, font: { size: 11.5 } },
+                margin: { t: 14, r: 140, b: 14, l: 14 },
+                annotations: [
+                  {
+                    text: `<b>${investedMeta.length}</b><br>funds`,
+                    showarrow: false,
+                    font: { size: 14, color: accentPrimary },
+                  },
+                ],
+              }}
+              style={{ height: "290px" }}
+            />
+          </div>
+        </div>
+
+        <div className="surface">
+          <div className="card-head">
+            <div>
+              <h3>3-Year SIP Breakdown</h3>
+              <span className="card-head-meta">Actual historical AMFI SIP returns</span>
+            </div>
+            <select
+              className="select-clean"
+              value={sipMonthly}
+              onChange={(e) => setSipMonthly(Number(e.target.value))}
             >
-              <span
-                className="color-dot"
-                style={{ background: PALETTE[idx % PALETTE.length] }}
+              <option value={5000}>₹5,000 / mo</option>
+              <option value={10000}>₹10,000 / mo</option>
+              <option value={25000}>₹25,000 / mo</option>
+              <option value={50000}>₹50,000 / mo</option>
+            </select>
+          </div>
+          <div className="table-scroll">
+            <table className="fin-table">
+              <thead>
+                <tr>
+                  <th>Fund</th>
+                  <th className="num">Corpus</th>
+                  <th className="num">Gain</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sipSim.rows.slice(0, 10).map((r) => (
+                  <tr key={r.name} style={{ cursor: "default" }}>
+                    <td className="fund-title">{r.name}</td>
+                    <td className="num ret-val">{formatINR(r.val)}</td>
+                    <td className={`num ret-val ${r.gain >= 0 ? "pos" : "neg"}`}>
+                      {r.gain >= 0 ? "+" : ""}
+                      {formatINR(r.gain)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      {/* Historical Trajectory Analytics (when NAV series is available for watched funds) */}
+      {fundNames.length > 0 && (
+        <section className="surface">
+          <div className="card-head">
+            <div>
+              <h3>Historical Trajectory</h3>
+              <span className="card-head-meta">
+                {tab === "rebased" && "3-Year operational NAV indexed to 100"}
+                {tab === "heatmap" && "Trailing 12-month Month-over-Month NAV returns"}
+                {tab === "risk" && `12M monthly volatility vs. ${metricLabel} (${periodLabel})`}
+                {tab === "rank" && "Trailing 12-month MoM growth dense rank (#1 at top)"}
+              </span>
+            </div>
+
+            <div className="segmented">
+              <button
+                type="button"
+                className={`seg-btn ${tab === "rebased" ? "active" : ""}`}
+                onClick={() => setTab("rebased")}
+              >
+                3Y Growth
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${tab === "heatmap" ? "active" : ""}`}
+                onClick={() => setTab("heatmap")}
+              >
+                Monthly Heatmap
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${tab === "risk" ? "active" : ""}`}
+                onClick={() => setTab("risk")}
+              >
+                Risk vs Return
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${tab === "rank" ? "active" : ""}`}
+                onClick={() => setTab("rank")}
+              >
+                Rank Trend
+              </button>
+            </div>
+          </div>
+
+          <div className="surface-padded">
+            {tab === "rebased" && (
+              <PlotlyChart
+                data={rebasedTraces}
+                layout={{
+                  yaxis: { title: "Indexed (100 = Start)" },
+                  legend: { orientation: "h", y: -0.22 },
+                  margin: { t: 10, r: 16, b: 96, l: 54 },
+                }}
+                style={{ height: "400px" }}
               />
-              {name}
-            </button>
-          ))}
-        </div>
-      </div>
+            )}
 
-      <div className="card">
-        <div className="card-header">
-          <div>
-            <h3 className="card-title">Invested Mutual Fund Rank Chart (Trailing 12 Months)</h3>
-            <p className="card-subtitle">
-              Monthly Dense Rank by Month-over-Month (MoM) Operational NAV Growth (#1 at top)
-            </p>
-          </div>
-        </div>
-        <PlotlyChart
-          data={rankTraces}
-          layout={{
-            yaxis: {
-              autorange: "reversed",
-              dtick: 1,
-              title: "MoM Growth Rank",
-            },
-            legend: { orientation: "h", y: -0.22 },
-            margin: { t: 16, r: 20, b: 95, l: 55 },
-          }}
-          style={{ height: "460px" }}
-        />
-      </div>
+            {tab === "heatmap" && (
+              <div className="table-scroll">
+                <table className="fin-table">
+                  <thead>
+                    <tr>
+                      <th style={{ minWidth: 210 }}>Fund</th>
+                      {heatmap.months.map((m) => (
+                        <th key={m} className="num" style={{ minWidth: 66 }}>
+                          {m}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {heatmap.rows.map((row) => (
+                      <tr key={row.name} style={{ cursor: "default" }}>
+                        <td className="fund-title">{row.name}</td>
+                        {row.cells.map((v, i) => {
+                          if (v === null || v === undefined) {
+                            return (
+                              <td key={i} className="num muted">
+                                —
+                              </td>
+                            );
+                          }
+                          const alpha = Math.min(0.24, Math.max(0.05, Math.abs(v) / 18));
+                          const bg =
+                            theme === "dark"
+                              ? `rgba(129, 140, 248, ${alpha})`
+                              : `rgba(67, 56, 202, ${alpha})`;
+                          return (
+                            <td
+                              key={i}
+                              className={`num ret-val ${v >= 0 ? "pos" : "neg"}`}
+                              style={{ background: bg, fontSize: 12 }}
+                            >
+                              {v > 0 ? "+" : ""}
+                              {v.toFixed(1)}%
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
-      <div className="leaders-grid">
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">Monthly MoM Growth (%)</h3>
-              <p className="card-subtitle">Month-end operational NAV percentage change</p>
-            </div>
-          </div>
-          <PlotlyChart
-            data={momTraces}
-            layout={{
-              yaxis: { ticksuffix: "%", title: "MoM Growth %" },
-              legend: { orientation: "h", y: -0.28 },
-              margin: { t: 16, r: 16, b: 110, l: 52 },
-            }}
-            style={{ height: "380px" }}
-          />
-        </div>
+            {tab === "risk" && (
+              <PlotlyChart
+                data={[
+                  {
+                    type: "scatter",
+                    mode: "markers",
+                    x: riskPoints.map((p) => p.vol),
+                    y: riskPoints.map((p) => p.ret),
+                    marker: {
+                      size: 12,
+                      color: riskPoints.map((_, i) => palette[i % palette.length]),
+                      line: { width: 1.5, color: theme === "dark" ? "#09090b" : "#ffffff" },
+                    },
+                    customdata: riskPoints.map((p) => [p.name, p.cat]),
+                    hovertemplate:
+                      "<b>%{customdata[0]}</b><br>%{customdata[1]}<br>Volatility: %{x:.2f}%<br>Return: %{y:+.2f}%<extra></extra>",
+                  },
+                ]}
+                layout={{
+                  xaxis: { title: "12M Monthly Volatility (%)", ticksuffix: "%" },
+                  yaxis: { title: `${metricLabel} (${periodLabel}) %`, ticksuffix: "%" },
+                  margin: { t: 16, r: 24, b: 48, l: 56 },
+                }}
+                style={{ height: "400px" }}
+              />
+            )}
 
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">3-Year Normalized Growth (Base = 100)</h3>
-              <p className="card-subtitle">Weekly operational NAV indexed to 100 at start</p>
-            </div>
+            {tab === "rank" && (
+              <PlotlyChart
+                data={rankTraces}
+                layout={{
+                  yaxis: { autorange: "reversed", dtick: 1, title: "Rank (#1 Top)" },
+                  legend: { orientation: "h", y: -0.22 },
+                  margin: { t: 10, r: 16, b: 96, l: 52 },
+                }}
+                style={{ height: "400px" }}
+              />
+            )}
           </div>
-          <PlotlyChart
-            data={rebasedTraces}
-            layout={{
-              yaxis: { title: "Indexed Value (100 = Start)" },
-              legend: { orientation: "h", y: -0.28 },
-              margin: { t: 16, r: 16, b: 110, l: 52 },
-            }}
-            style={{ height: "380px" }}
-          />
-        </div>
-      </div>
+        </section>
+      )}
     </div>
   );
 }
