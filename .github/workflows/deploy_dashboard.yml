@@ -4,8 +4,8 @@ on:
   push:
     branches: ["main"]
   schedule:
-    # Mon-Fri at 18:45 UTC (12:15 AM IST — 45 min after the ETL release publishes)
-    - cron: "45 18 * * 1-5"
+    # Mon-Fri at 19:37 UTC (1:07 AM IST Tue-Sat — 80 min after ETL starts, off-peak minute)
+    - cron: "37 19 * * 1-5"
   workflow_dispatch:
     inputs:
       release_base:
@@ -70,8 +70,6 @@ jobs:
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
-        with:
-          enablement: true
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
