@@ -242,6 +242,12 @@ export default function DetailsPage() {
               name: f.name,
               x: PERIOD_SHORT,
               y: (f[metricKey] || []).map((v) => v ?? null),
+              text: (f[metricKey] || []).map((v) =>
+                v !== null && v !== undefined ? `${v > 0 ? "+" : ""}${v.toFixed(1)}%` : ""
+              ),
+              textposition: "outside",
+              textfont: { size: 9.5 },
+              cliponaxis: false,
               marker: { color: compareColors[idx % compareColors.length] },
               hovertemplate: "<b>" + f.name + "</b><br>%{x}: %{y:.2f}%<extra></extra>",
             }))}
@@ -249,7 +255,7 @@ export default function DetailsPage() {
               barmode: "group",
               yaxis: { ticksuffix: "%" },
               legend: { orientation: "h", y: -0.2 },
-              margin: { t: 10, r: 16, b: 64, l: 48 },
+              margin: { t: 26, r: 16, b: 64, l: 48 },
             }}
             style={{ height: "290px" }}
           />

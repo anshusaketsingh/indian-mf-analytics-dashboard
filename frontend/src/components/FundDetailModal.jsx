@@ -32,6 +32,7 @@ export default function FundDetailModal() {
       },
       text: activeArr.map((v) => formatPct(v)),
       textposition: "outside",
+      cliponaxis: false,
       hovertemplate: "<b>%{x}</b><br>" + activeMetric.label + ": %{y:.2f}%<extra></extra>",
     },
   ];
@@ -41,9 +42,15 @@ export default function FundDetailModal() {
       ? [
           {
             type: "scatter",
-            mode: "lines",
+            mode: "lines+text",
             x: navSeries.map((p) => p.d),
             y: navSeries.map((p) => p.v),
+            text: navSeries.map((p, i) =>
+              i === 0 || i === navSeries.length - 1 ? `₹${p.v.toFixed(2)}` : ""
+            ),
+            textposition: "top center",
+            textfont: { size: 10 },
+            cliponaxis: false,
             line: { color: barPos, width: 2 },
             fill: "tozeroy",
             fillcolor: theme === "dark" ? "rgba(129, 140, 248, 0.10)" : "rgba(67, 56, 202, 0.08)",
@@ -166,7 +173,7 @@ export default function FundDetailModal() {
               <PlotlyChart
                 data={navLineData}
                 layout={{
-                  margin: { t: 16, r: 12, b: 32, l: 54 },
+                  margin: { t: 26, r: 36, b: 32, l: 54 },
                   yaxis: { tickprefix: "₹" },
                 }}
                 style={{ height: "220px" }}

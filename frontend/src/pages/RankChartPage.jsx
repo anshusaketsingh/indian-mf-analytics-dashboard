@@ -101,12 +101,17 @@ export default function RankChartPage() {
         const pts = series[name] || [];
         const base = pts[0]?.v;
         if (!base) return null;
+        const indexed = pts.map((p) => Number(((p.v / base) * 100).toFixed(2)));
         return {
           type: "scatter",
-          mode: "lines",
+          mode: "lines+text",
           name,
           x: pts.map((p) => p.d),
-          y: pts.map((p) => Number(((p.v / base) * 100).toFixed(2))),
+          y: indexed,
+          text: indexed.map((v, i) => (i === indexed.length - 1 ? `${v.toFixed(0)}` : "")),
+          textposition: "middle right",
+          textfont: { size: 9.5, color: palette[idx % palette.length] },
+          cliponaxis: false,
           line: { width: idx < 3 ? 2.2 : 1.5, color: palette[idx % palette.length] },
           opacity: idx < 5 ? 0.95 : 0.72,
           hovertemplate: "<b>" + name + "</b><br>%{x}: %{y:.1f}<extra></extra>",
@@ -121,10 +126,14 @@ export default function RankChartPage() {
       const pts = series[name] || [];
       return {
         type: "scatter",
-        mode: "lines+markers",
+        mode: "lines+markers+text",
         name,
         x: pts.map((p) => p.month),
         y: pts.map((p) => p.rank),
+        text: pts.map((p) => `${p.rank}`),
+        textposition: "top center",
+        textfont: { size: 9, color: palette[idx % palette.length] },
+        cliponaxis: false,
         line: { width: 1.8, color: palette[idx % palette.length] },
         marker: { size: 5, color: palette[idx % palette.length] },
         opacity: 0.85,
@@ -229,6 +238,9 @@ export default function RankChartPage() {
                 {
                   type: "pie",
                   hole: 0.68,
+                  sort: true,
+                  direction: "clockwise",
+                  rotation: 0,
                   labels: categoryBreakdown.labels,
                   values: categoryBreakdown.values,
                   marker: {
@@ -237,9 +249,9 @@ export default function RankChartPage() {
                     ),
                     line: { color: theme === "dark" ? "#111113" : "#ffffff", width: 2 },
                   },
-                  textinfo: "percent",
-                  textposition: "inside",
-                  insidetextfont: { size: 11 },
+                  textinfo: "value+percent",
+                  textposition: "auto",
+                  textfont: { size: 10.5 },
                   hovertemplate: "<b>%{label}</b><br>%{value} funds (%{percent})<extra></extra>",
                 },
               ]}
@@ -356,7 +368,7 @@ export default function RankChartPage() {
                 layout={{
                   yaxis: { title: "Indexed (100 = Start)" },
                   legend: { orientation: "h", y: -0.22 },
-                  margin: { t: 10, r: 16, b: 96, l: 54 },
+                  margin: { t: 14, r: 44, b: 96, l: 54 },
                 }}
                 style={{ height: "400px" }}
               />
@@ -415,9 +427,18 @@ export default function RankChartPage() {
                 data={[
                   {
                     type: "scatter",
-                    mode: "markers",
+                    mode: "markers+text",
                     x: riskPoints.map((p) => p.vol),
                     y: riskPoints.map((p) => p.ret),
+                    text: riskPoints.map(
+                      (p) =>
+                        `${p.name.split(" ").slice(0, 2).join(" ")} (${
+                          p.ret >= 0 ? "+" : ""
+                        }${p.ret.toFixed(1)}%)`
+                    ),
+                    textposition: "top center",
+                    textfont: { size: 9.5 },
+                    cliponaxis: false,
                     marker: {
                       size: 12,
                       color: riskPoints.map((_, i) => palette[i % palette.length]),
@@ -431,7 +452,7 @@ export default function RankChartPage() {
                 layout={{
                   xaxis: { title: "12M Monthly Volatility (%)", ticksuffix: "%" },
                   yaxis: { title: `${metricLabel} (${periodLabel}) %`, ticksuffix: "%" },
-                  margin: { t: 16, r: 24, b: 48, l: 56 },
+                  margin: { t: 24, r: 32, b: 48, l: 56 },
                 }}
                 style={{ height: "400px" }}
               />
@@ -441,6 +462,11 @@ export default function RankChartPage() {
               <PlotlyChart
                 data={rankTraces}
                 layout={{
+                  xaxis: {
+                    type: "category",
+                    categoryorder: "array",
+                    categoryarray: rankHistory?.months || [],
+                  },
                   yaxis: { autorange: "reversed", dtick: 1, title: "Rank (#1 Top)" },
                   legend: { orientation: "h", y: -0.22 },
                   margin: { t: 10, r: 16, b: 96, l: 52 },

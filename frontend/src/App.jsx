@@ -1,15 +1,19 @@
 import React from "react";
-import { HashRouter, NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Sun, Moon, RefreshCw, LogOut, LogIn, Save } from "lucide-react";
 import { AuthProvider, useAuth } from "./state/AuthContext";
 import { FiltersProvider, useFilters } from "./state/FiltersContext";
+import { CasProvider } from "./state/CasContext";
 import FilterBar from "./components/FilterBar";
 import FundDetailModal from "./components/FundDetailModal";
 import LeadersPage from "./pages/LeadersPage";
 import DetailsPage from "./pages/DetailsPage";
 import RankChartPage from "./pages/RankChartPage";
+import CasInsightsPage from "./pages/CasInsightsPage";
 
 function Shell() {
+  const location = useLocation();
+  const isCasPage = location.pathname === "/cas-insights";
   const { manifest, loading, error, theme, toggleTheme } = useFilters();
   const {
     user,
@@ -49,6 +53,12 @@ function Shell() {
               className={({ isActive }) => `nav-tab ${isActive ? "active" : ""}`}
             >
               Portfolio
+            </NavLink>
+            <NavLink
+              to="/cas-insights"
+              className={({ isActive }) => `nav-tab ${isActive ? "active" : ""}`}
+            >
+              CAS Insights
             </NavLink>
           </nav>
 
@@ -129,7 +139,7 @@ function Shell() {
           </div>
         )}
 
-        <FilterBar />
+        {!isCasPage && <FilterBar />}
 
         {loading ? (
           <div className="surface center-state">
@@ -146,6 +156,7 @@ function Shell() {
             <Route path="/leaders" element={<LeadersPage />} />
             <Route path="/details" element={<DetailsPage />} />
             <Route path="/rank-chart" element={<RankChartPage />} />
+            <Route path="/cas-insights" element={<CasInsightsPage />} />
             <Route path="*" element={<Navigate to="/leaders" replace />} />
           </Routes>
         )}
@@ -161,7 +172,9 @@ export default function App() {
     <HashRouter>
       <AuthProvider>
         <FiltersProvider>
-          <Shell />
+          <CasProvider>
+            <Shell />
+          </CasProvider>
         </FiltersProvider>
       </AuthProvider>
     </HashRouter>

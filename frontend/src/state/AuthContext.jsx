@@ -193,6 +193,31 @@ export function AuthProvider({ children }) {
     await saveWatchlist([]);
   };
 
+  /**
+   * Merges missing funds (e.g., from an uploaded CDSL CAS statement) into the user's
+   * preferred watchlist. Automatically persists to Firestore if signed in.
+   */
+  const mergeWatchlistFunds = async (candidateFunds = []) => {
+    const cleanCandidates = Array.from(new Set(candidateFunds.filter(Boolean)));
+    const currentSet = new Set(watchlist);
+    const missing = cleanCandidates.filter((name) => !currentSet.has(name));
+
+    if (missing.length === 0) {
+      return { added: [], total: watchlist.length, persisted: Boolean(user) };
+    }
+
+    const merged = Array.from(new Set([...watchlist, ...missing])).sort();
+
+    if (!user) {
+      setWatchlist(merged);
+      guestDraftRef.current = merged;
+      return { added: missing, total: merged.length, persisted: false };
+    }
+
+    const ok = await saveWatchlist(merged);
+    return { added: missing, total: merged.length, persisted: ok };
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -211,6 +236,7 @@ export function AuthProvider({ children }) {
         applyGuestWatchlist,
         saveWatchlist,
         clearWatchlist,
+        mergeWatchlistFunds,
       }}
     >
       {children}

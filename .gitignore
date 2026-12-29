@@ -17,3 +17,7 @@ frontend/.env.local
 **/.DS_Store
 .vscode/
 *.code-workspace
+
+# Local sandbox / personal statements
+sandbox/
+All funds (20)

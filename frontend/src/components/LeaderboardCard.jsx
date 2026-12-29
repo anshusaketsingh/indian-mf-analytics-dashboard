@@ -23,8 +23,11 @@ export default function LeaderboardCard({
     {
       type: "bar",
       orientation: "h",
-      y: [...rows].reverse().map((r) => r.name),
+      y: [...rows]
+        .reverse()
+        .map((r) => (r.name.length > 32 ? `${r.name.slice(0, 30)}…` : r.name)),
       x: [...rows].reverse().map((r) => r.selectedVal ?? 0),
+      customdata: [...rows].reverse().map((r) => r.name),
       marker: {
         color: [...rows].reverse().map((r) => {
           if (r.isInvested) return invColor;
@@ -33,7 +36,8 @@ export default function LeaderboardCard({
       },
       text: [...rows].reverse().map((r) => formatPct(r.selectedVal)),
       textposition: "outside",
-      hovertemplate: "<b>%{y}</b><br>" + metricLabel + ": %{x:.2f}%<extra></extra>",
+      cliponaxis: false,
+      hovertemplate: "<b>%{customdata}</b><br>" + metricLabel + ": %{x:.2f}%<extra></extra>",
     },
   ];
 
@@ -72,7 +76,7 @@ export default function LeaderboardCard({
         </div>
       ) : (
         <div className="table-scroll">
-          <table className="fin-table">
+          <table className="fin-table fixed-cols">
             <thead>
               <tr>
                 <th style={{ width: 42 }}>#</th>
