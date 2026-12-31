@@ -168,7 +168,7 @@ function exportCsv(rows, asOn) {
 }
 
 export default function CasInsightsPage() {
-  const { user, watchlist, mergeWatchlistFunds, signInWithGoogle, saving } = useAuth();
+  const { user, watchlist, mergeWatchlistFunds, signInAndSaveGuestSession, saving } = useAuth();
   const { funds, investedSet, toggleInvested, setSelectedFund, theme } = useFilters();
   const {
     casData,
@@ -181,6 +181,7 @@ export default function CasInsightsPage() {
     setLastSyncResult,
     cloudSyncing,
     cloudError,
+    signInToSaveStatements,
   } = useCas();
 
   const fileInputRef = useRef(null);
@@ -211,6 +212,7 @@ export default function CasInsightsPage() {
     setParsing(true);
     setParseError(null);
     setPasswordError("");
+    const uploadUid = user?.uid || null;
     try {
       const parsed = await parseCdslCasPdf(buffer, password);
       if (!parsed.holdings.length && !parsed.monthlyValuation.length) {
@@ -218,23 +220,25 @@ export default function CasInsightsPage() {
           "Could not recognize CDSL statement tables. Please upload a valid CDSL CAS PDF."
         );
       }
+      if ((user?.uid || null) !== uploadUid) {
+        throw new Error("The signed-in account changed while this PDF was being read. Upload it again.");
+      }
+      if (casData && user) {
+        const account = user.email || "this Google account";
+        const replace = window.confirm(
+          `Replace the CAS statement saved to ${account}? The current report will be overwritten.`
+        );
+        if (!replace) return;
+      }
       parsed.fileName = fileName;
-      setCasData(parsed);
+      const saved = setCasData(parsed, uploadUid);
+      if (!saved) {
+        throw new Error("The signed-in account changed while this PDF was being read. Upload it again.");
+      }
       setPendingBuffer(null);
       setPdfPassword("");
       setCustomMonthly(null);
-
-      const names = Array.from(
-        new Set(
-          enrichHoldingsWithCatalog(parsed.holdings, funds)
-            .filter((h) => h.isActive && h.matchedName)
-            .map((h) => h.matchedName)
-        )
-      );
-      if (names.length) {
-        const res = await mergeWatchlistFunds(names);
-        setLastSyncResult({ ...res, syncedAt: new Date().toISOString() });
-      }
+      setLastSyncResult(null);
     } catch (err) {
       if (err?.name === "PasswordException") {
         setPendingBuffer(buffer);
@@ -274,7 +278,14 @@ export default function CasInsightsPage() {
       if (!parsed.schemes.length && parsed.summary.ltcg === 0 && parsed.summary.stcg === 0) {
         throw new Error("Could not find Capital Gains summary or scheme tables in this Excel file.");
       }
-      setCgsData(parsed);
+      if (cgsData && user) {
+        const account = user.email || "this Google account";
+        const replace = window.confirm(
+          `Replace the capital gains report saved to ${account}? The current report will be overwritten.`
+        );
+        if (!replace) return;
+      }
+      setCgsData(parsed, user?.uid || null);
     } catch (err) {
       setParseError(err?.message || "Could not read Capital Gains Excel file.");
     }
@@ -745,8 +756,10 @@ export default function CasInsightsPage() {
               <div>
                 <div className="ci-eyebrow">
                   {casData.meta?.periodFrom} – {casData.meta?.periodTo}
-                  {user && (
+                  {user ? (
                     <span> · {cloudSyncing ? "Syncing…" : "Synced to Google account"}</span>
+                  ) : (
+                    <span> · Saved only in this browser</span>
                   )}
                 </div>
                 <h1 className="ci-title">Investment Summary</h1>
@@ -766,6 +779,26 @@ export default function CasInsightsPage() {
                 </button>
               </div>
             </div>
+
+            {!user && (
+              <section className="ci-card ci-sync">
+                <div className="ci-row" style={{ justifyContent: "space-between", width: "100%" }}>
+                  <div>
+                    <strong style={{ fontSize: 13.5 }}>Keep this statement on your Google account</strong>
+                    <div className="ci-muted ci-small">
+                      Use Sign in & Save to keep this uploaded statement on your Google account.
+                    </div>
+                  </div>
+                  <button
+                    className="ci-btn ci-btn-primary"
+                    disabled={saving}
+                    onClick={() => signInAndSaveGuestSession()}
+                  >
+                    Sign in & Save
+                  </button>
+                </div>
+              </section>
+            )}
 
             {/* Minimal Monochrome Summary Strip */}
             <section className="ci-summary-strip">
@@ -1513,7 +1546,9 @@ export default function CasInsightsPage() {
                   <div className="ci-muted ci-small">
                     {lastSyncResult?.added?.length
                       ? `Added ${lastSyncResult.added.length} missing fund${lastSyncResult.added.length > 1 ? "s" : ""}${lastSyncResult.persisted ? " and saved to your account." : "."}`
-                      : "Active funds from your statement stay synced with Leaders, Screener, and Portfolio."}
+                      : user
+                        ? "Active funds from your statement stay synced with Leaders, Screener, and Portfolio."
+                        : "Add missing funds here, then use Sign in & Save to keep them on your Google account."}
                   </div>
                 </div>
                 <div className="ci-row">
@@ -1530,8 +1565,11 @@ export default function CasInsightsPage() {
                     </button>
                   )}
                   {!user && (
-                    <button className="ci-btn" onClick={() => signInWithGoogle()}>
-                      Sign in to save
+                    <button
+                      className="ci-btn"
+                      onClick={() => signInToSaveStatements(signInAndSaveGuestSession)}
+                    >
+                      Sign in & Save
                     </button>
                   )}
                 </div>

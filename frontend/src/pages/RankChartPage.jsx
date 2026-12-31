@@ -3,6 +3,7 @@ import { LogIn, Plus } from "lucide-react";
 import PlotlyChart from "../components/PlotlyChart";
 import ManageWatchlistModal from "../components/ManageWatchlistModal";
 import { useAuth } from "../state/AuthContext";
+import { useCas } from "../state/CasContext";
 import { useFilters } from "../state/FiltersContext";
 import { METRICS, formatPct, rankFunds } from "../lib/fundLogic";
 
@@ -34,7 +35,10 @@ function formatINR(val) {
 }
 
 export default function RankChartPage() {
-  const { user, signInWithGoogle } = useAuth();
+  const { user, signInWithGoogle, signInAndSaveGuestSession, hasUnsavedChanges } = useAuth();
+  const { casData, cgsData } = useCas();
+  const guestSessionUnsaved =
+    !user && (hasUnsavedChanges || Boolean(casData) || Boolean(cgsData));
   const { filteredFunds, rankHistory, investedSet, metricKey, periodIndex, periodLabel, theme } =
     useFilters();
 
@@ -167,7 +171,7 @@ export default function RankChartPage() {
             <span>
               {user
                 ? "Add and save your mutual funds to unlock Category Allocation, 3-Year SIP breakdown, and historical analytics."
-                : "Add or paste your mutual funds to preview Portfolio analytics now. Sign in with Google to save your list permanently."}
+                : "Add or paste your mutual funds to preview Portfolio analytics now. Use Sign in & Save to keep that list on your Google account."}
             </span>
           </div>
           <div className="control-right">
@@ -179,8 +183,15 @@ export default function RankChartPage() {
               <Plus size={14} /> Add Mutual Funds
             </button>
             {!user && (
-              <button type="button" className="btn" onClick={() => signInWithGoogle()}>
-                <LogIn size={14} /> Sign in with Google
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  guestSessionUnsaved ? signInAndSaveGuestSession() : signInWithGoogle()
+                }
+              >
+                <LogIn size={14} />{" "}
+                {guestSessionUnsaved ? "Sign in & Save" : "Sign in with Google"}
               </button>
             )}
           </div>

@@ -1,15 +1,71 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Sun, Moon, RefreshCw, LogOut, LogIn, Save } from "lucide-react";
 import { AuthProvider, useAuth } from "./state/AuthContext";
 import { FiltersProvider, useFilters } from "./state/FiltersContext";
-import { CasProvider } from "./state/CasContext";
+import { CasProvider, useCas } from "./state/CasContext";
 import FilterBar from "./components/FilterBar";
 import FundDetailModal from "./components/FundDetailModal";
 import LeadersPage from "./pages/LeadersPage";
 import DetailsPage from "./pages/DetailsPage";
 import RankChartPage from "./pages/RankChartPage";
 import CasInsightsPage from "./pages/CasInsightsPage";
+
+function UserAvatar({ user }) {
+  const photoURL = user?.photoURL || "";
+  const fallback = (user?.email || user?.displayName || "U")[0].toUpperCase();
+  const [src, setSrc] = useState("");
+  const [failed, setFailed] = useState(!photoURL);
+
+  useEffect(() => {
+    if (!photoURL) {
+      setSrc("");
+      setFailed(true);
+      return undefined;
+    }
+
+    let cancelled = false;
+    let objectUrl = "";
+    setSrc("");
+    setFailed(false);
+
+    fetch(photoURL, {
+      referrerPolicy: "no-referrer",
+      cache: "reload",
+      mode: "cors",
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error(`avatar ${response.status}`);
+        return response.blob();
+      })
+      .then((blob) => {
+        if (cancelled) return;
+        if (!blob.type.startsWith("image/")) throw new Error("avatar type");
+        objectUrl = URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [photoURL]);
+
+  if (failed || !src) {
+    return <span className="user-avatar-fallback">{fallback}</span>;
+  }
+
+  return (
+    <img
+      src={src}
+      alt={user.displayName || "User"}
+      className="user-avatar"
+    />
+  );
+}
 
 function Shell() {
   const location = useLocation();
@@ -23,8 +79,12 @@ function Shell() {
     saving,
     saveWatchlist,
     signInWithGoogle,
+    signInAndSaveGuestSession,
     logout,
   } = useAuth();
+  const { casData, cgsData } = useCas();
+  const guestSessionUnsaved =
+    !user && (hasUnsavedChanges || Boolean(casData) || Boolean(cgsData));
 
   return (
     <div className="app-shell">
@@ -83,18 +143,7 @@ function Shell() {
                     </button>
                   )}
                   <div className="user-pill">
-                    {user.photoURL ? (
-                      <img
-                        src={user.photoURL}
-                        alt={user.displayName || "User"}
-                        className="user-avatar"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      <span className="user-avatar-fallback">
-                        {(user.email || "U")[0].toUpperCase()}
-                      </span>
-                    )}
+                    <UserAvatar user={user} />
                     <span className="user-name" title={user.email || ""}>
                       {user.displayName?.split(" ")[0] || user.email}
                     </span>
@@ -113,10 +162,12 @@ function Shell() {
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={() => signInWithGoogle()}
+                  onClick={() =>
+                    guestSessionUnsaved ? signInAndSaveGuestSession() : signInWithGoogle()
+                  }
                 >
                   <LogIn size={13} />{" "}
-                  {hasUnsavedChanges ? "Sign in & Save" : "Sign in with Google"}
+                  {guestSessionUnsaved ? "Sign in & Save" : "Sign in with Google"}
                 </button>
               ))}
 

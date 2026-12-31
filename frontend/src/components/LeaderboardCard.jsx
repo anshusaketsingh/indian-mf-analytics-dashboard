@@ -81,7 +81,7 @@ export default function LeaderboardCard({
               <tr>
                 <th style={{ width: 42 }}>#</th>
                 <th>Fund</th>
-                <th style={{ width: 78 }}>Age</th>
+                <th className="age-col">Age</th>
                 <th className="num" style={{ width: 96 }}>
                   {metricLabel}
                 </th>
@@ -142,7 +142,7 @@ export default function LeaderboardCard({
                         )}
                       </div>
                     </td>
-                    <td className="muted">{r.age}</td>
+                    <td className="muted age-col">{r.age}</td>
                     <td
                       className={`num ret-val ${
                         r.selectedVal === null ? "muted" : isPos ? "pos" : "neg"

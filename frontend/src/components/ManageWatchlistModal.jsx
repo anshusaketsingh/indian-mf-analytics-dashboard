@@ -118,7 +118,7 @@ export default function ManageWatchlistModal({ open, onClose }) {
             <p className="section-sub" style={{ marginTop: 4 }}>
               {user
                 ? "Browse or paste your fund list, then click Save to sync with your Google account."
-                : "Browse or paste your fund list to preview now. Sign in with Google to save permanently."}
+                : "Browse or paste your fund list to preview now. Use Sign in & Save to keep it on your Google account."}
             </p>
           </div>
           <button type="button" className="icon-btn" onClick={handleClose} aria-label="Close">

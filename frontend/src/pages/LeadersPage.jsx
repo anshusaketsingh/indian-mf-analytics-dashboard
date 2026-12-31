@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { LogIn, Plus, Save, Check, Trash2 } from "lucide-react";
 import { useAuth } from "../state/AuthContext";
+import { useCas } from "../state/CasContext";
 import { useFilters } from "../state/FiltersContext";
 import LeaderboardCard from "../components/LeaderboardCard";
 import ManageWatchlistModal from "../components/ManageWatchlistModal";
@@ -15,11 +16,15 @@ export default function LeadersPage() {
   const {
     user,
     signInWithGoogle,
+    signInAndSaveGuestSession,
     hasUnsavedChanges,
     saving,
     saveMessage,
     saveWatchlist,
   } = useAuth();
+  const { casData, cgsData } = useCas();
+  const guestSessionUnsaved =
+    !user && (hasUnsavedChanges || Boolean(casData) || Boolean(cgsData));
   const {
     manifest,
     filteredFunds,
@@ -122,7 +127,7 @@ export default function LeadersPage() {
         </div>
       </section>
 
-      {/* Personal Watchlist Performance (works in guest mode; sign in to save permanently) */}
+      {/* Personal Watchlist Performance (works in guest mode; Sign in & Save to persist) */}
       <section>
         <div className="section-head">
           <div>
@@ -131,8 +136,8 @@ export default function LeadersPage() {
               {user
                 ? `Synced to ${user.email}`
                 : investedRows.length > 0
-                ? "Temporary guest session — sign in with Google to save your funds permanently"
-                : "Add funds to track now, or sign in with Google to load & save your list"}
+                ? "Temporary guest session — click Sign in & Save to keep these funds on your Google account"
+                : "Add funds to track now, or sign in with Google to load a saved list"}
             </span>
           </div>
           <div className="control-right">
@@ -177,7 +182,7 @@ export default function LeadersPage() {
               <span>
                 {user
                   ? "Add your invested funds and save them to your Google account so they load every time you sign in."
-                  : "Browse or paste your funds to explore right away. Preferences aren't saved until you sign in with Google."}
+                  : "Browse or paste your funds to explore right away. Sign in with Google loads a saved list. Use Sign in & Save to keep funds selected in this browser."}
               </span>
             </div>
             <div className="control-right">
@@ -189,8 +194,15 @@ export default function LeadersPage() {
                 <Plus size={14} /> Add Mutual Funds
               </button>
               {!user && (
-                <button type="button" className="btn" onClick={() => signInWithGoogle()}>
-                  <LogIn size={14} /> Sign in with Google
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    guestSessionUnsaved ? signInAndSaveGuestSession() : signInWithGoogle()
+                  }
+                >
+                  <LogIn size={14} />{" "}
+                  {guestSessionUnsaved ? "Sign in & Save" : "Sign in with Google"}
                 </button>
               )}
             </div>

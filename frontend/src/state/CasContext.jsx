@@ -1,11 +1,20 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { doc, getDoc, setDoc, deleteField, serverTimestamp } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "../lib/firebase";
+import {
+  consumeGuestStatementsForAccountSave,
+  markGuestStatementsForAccountSave,
+} from "../lib/accountSaveIntent";
 import { useAuth } from "./AuthContext";
 
 const CasContext = createContext(null);
 const CAS_STORAGE_KEY = "imf_cdsl_cas_v1";
 const CGS_STORAGE_KEY = "imf_cgs_report_v1";
+const GUEST_SCOPE = "guest";
+
+function scopedKey(base, uid) {
+  return `${base}:${uid || GUEST_SCOPE}`;
+}
 
 function loadStored(key) {
   try {
@@ -24,6 +33,41 @@ function saveStored(key, data) {
   } catch {
     /* ignore quota errors */
   }
+}
+
+function migrateLegacyStatements(uid) {
+  try {
+    const legacyCas = loadStored(CAS_STORAGE_KEY);
+    const legacyCgs = loadStored(CGS_STORAGE_KEY);
+    if (legacyCas && !loadStored(scopedKey(CAS_STORAGE_KEY, uid))) {
+      saveStored(scopedKey(CAS_STORAGE_KEY, uid), legacyCas);
+    }
+    if (legacyCgs && !loadStored(scopedKey(CGS_STORAGE_KEY, uid))) {
+      saveStored(scopedKey(CGS_STORAGE_KEY, uid), legacyCgs);
+    }
+    localStorage.removeItem(CAS_STORAGE_KEY);
+    localStorage.removeItem(CGS_STORAGE_KEY);
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+function loadScopedStatements(uid) {
+  migrateLegacyStatements(uid);
+  return {
+    cas: sanitizeCas(loadStored(scopedKey(CAS_STORAGE_KEY, uid))),
+    cgs: sanitizeCgs(loadStored(scopedKey(CGS_STORAGE_KEY, uid))),
+  };
+}
+
+function saveScopedStatements(uid, cas, cgs) {
+  saveStored(scopedKey(CAS_STORAGE_KEY, uid), cas);
+  saveStored(scopedKey(CGS_STORAGE_KEY, uid), cgs);
+}
+
+function clearGuestStatements() {
+  saveStored(scopedKey(CAS_STORAGE_KEY, null), null);
+  saveStored(scopedKey(CGS_STORAGE_KEY, null), null);
 }
 
 function sanitizeCas(data) {
@@ -117,54 +161,67 @@ function sanitizeForFirestore(field, obj) {
   return field === "casStatement" ? sanitizeCas(obj) : sanitizeCgs(obj);
 }
 
-function isNewer(a, b) {
-  if (!a) return false;
-  if (!b) return true;
-  const ta = a.parsedAt ? Date.parse(a.parsedAt) : 0;
-  const tb = b.parsedAt ? Date.parse(b.parsedAt) : 0;
-  return ta > tb;
+function sameCas(a, b) {
+  if (!a || !b) return false;
+  return (
+    (a.meta?.asOnDate || "") === (b.meta?.asOnDate || "") &&
+    Number(a.meta?.totalValue || 0) === Number(b.meta?.totalValue || 0) &&
+    (a.holdings?.length || 0) === (b.holdings?.length || 0)
+  );
+}
+
+function sameCgs(a, b) {
+  if (!a || !b) return false;
+  return (
+    Number(a.summary?.ltcg || 0) === Number(b.summary?.ltcg || 0) &&
+    Number(a.summary?.stcg || 0) === Number(b.summary?.stcg || 0) &&
+    (a.schemes?.length || 0) === (b.schemes?.length || 0)
+  );
 }
 
 export function CasProvider({ children }) {
-  const { user } = useAuth();
+  const { user, authLoading } = useAuth();
+  const uid = user?.uid || null;
 
-  const [casData, setCasDataState] = useState(() => sanitizeCas(loadStored(CAS_STORAGE_KEY)));
-  const [cgsData, setCgsDataState] = useState(() => sanitizeCgs(loadStored(CGS_STORAGE_KEY)));
+  const [casData, setCasDataState] = useState(null);
+  const [cgsData, setCgsDataState] = useState(null);
   const [lastSyncResult, setLastSyncResult] = useState(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudError, setCloudError] = useState(null);
 
-  const prevUidRef = useRef(null);
   const casRef = useRef(casData);
   const cgsRef = useRef(cgsData);
   casRef.current = casData;
   cgsRef.current = cgsData;
 
-  // Sync with Firestore whenever Google auth state changes
+  // Load only the current account's statements. Guest uploads stay local until
+  // that person explicitly signs in to save them.
   useEffect(() => {
-    const uid = user?.uid || null;
-    const prevUid = prevUidRef.current;
-    prevUidRef.current = uid;
+    if (authLoading) return undefined;
 
-    // Explicit sign-out: clear local cache (data stays safely in Firestore for next login)
+    setLastSyncResult(null);
+    setCloudError(null);
+
     if (!uid) {
-      if (prevUid) {
-        setCasDataState(null);
-        setCgsDataState(null);
-        setLastSyncResult(null);
-        saveStored(CAS_STORAGE_KEY, null);
-        saveStored(CGS_STORAGE_KEY, null);
-      }
-      setCloudError(null);
-      return;
+      const guest = loadScopedStatements(null);
+      setCasDataState(guest.cas);
+      setCgsDataState(guest.cgs);
+      return undefined;
     }
 
-    if (!isFirebaseConfigured || !db) return;
+    const local = loadScopedStatements(uid);
+    setCasDataState(local.cas);
+    setCgsDataState(local.cgs);
+
+    if (!isFirebaseConfigured || !db) {
+      return undefined;
+    }
 
     let cancelled = false;
     async function syncFromCloud() {
       setCloudSyncing(true);
       setCloudError(null);
+      let shouldSaveGuest = false;
       try {
         const ref = doc(db, "users", uid);
         const snap = await getDoc(ref);
@@ -173,28 +230,84 @@ export function CasProvider({ children }) {
         const remote = snap.exists() ? snap.data() : {};
         const remoteCas = remote?.casStatement || null;
         const remoteCgs = remote?.cgsReport || null;
-        const localCas = casRef.current;
-        const localCgs = cgsRef.current;
+        const localCas = local.cas;
+        const localCgs = local.cgs;
+        const guest = loadScopedStatements(null);
+        shouldSaveGuest = consumeGuestStatementsForAccountSave();
 
+        let nextCas = localCas;
+        let nextCgs = localCgs;
         const pushPayload = {};
 
-        // Reconcile CAS statement (newest wins; always strip PII)
-        if (remoteCas && (!localCas || !isNewer(localCas, remoteCas))) {
-          const clean = sanitizeCas(remoteCas);
-          setCasDataState(clean);
-          saveStored(CAS_STORAGE_KEY, clean);
-        } else if (localCas && (!remoteCas || isNewer(localCas, remoteCas))) {
-          pushPayload.casStatement = sanitizeCas(localCas);
+        // Plain sign-in loads the account. Guest uploads stay in this browser
+        // until the person explicitly chooses Sign in & Save.
+        let savedGuestCas = false;
+        let savedGuestCgs = false;
+
+        if (shouldSaveGuest && guest.cas) {
+          const incoming = sanitizeCas(guest.cas);
+          if (remoteCas && !sameCas(sanitizeCas(remoteCas), incoming)) {
+            const replace = window.confirm(
+              "This Google account already has a saved CAS statement. Replace it with the statement uploaded in this browser?"
+            );
+            if (replace) {
+              nextCas = incoming;
+              pushPayload.casStatement = nextCas;
+              savedGuestCas = true;
+            } else {
+              nextCas = sanitizeCas(remoteCas);
+            }
+          } else {
+            nextCas = incoming;
+            if (!remoteCas || !sameCas(sanitizeCas(remoteCas), incoming)) {
+              pushPayload.casStatement = nextCas;
+            }
+            savedGuestCas = true;
+          }
+        } else if (remoteCas) {
+          nextCas = sanitizeCas(remoteCas);
+        } else if (localCas) {
+          nextCas = sanitizeCas(localCas);
+        } else {
+          nextCas = null;
         }
 
-        // Reconcile Capital Gains report (newest wins; always strip PII)
-        if (remoteCgs && (!localCgs || !isNewer(localCgs, remoteCgs))) {
-          const clean = sanitizeCgs(remoteCgs);
-          setCgsDataState(clean);
-          saveStored(CGS_STORAGE_KEY, clean);
-        } else if (localCgs && (!remoteCgs || isNewer(localCgs, remoteCgs))) {
-          pushPayload.cgsReport = sanitizeCgs(localCgs);
+        if (shouldSaveGuest && guest.cgs) {
+          const incoming = sanitizeCgs(guest.cgs);
+          if (remoteCgs && !sameCgs(sanitizeCgs(remoteCgs), incoming)) {
+            const replace = window.confirm(
+              "This Google account already has a saved capital gains report. Replace it with the file uploaded in this browser?"
+            );
+            if (replace) {
+              nextCgs = incoming;
+              pushPayload.cgsReport = nextCgs;
+              savedGuestCgs = true;
+            } else {
+              nextCgs = sanitizeCgs(remoteCgs);
+            }
+          } else {
+            nextCgs = incoming;
+            if (!remoteCgs || !sameCgs(sanitizeCgs(remoteCgs), incoming)) {
+              pushPayload.cgsReport = nextCgs;
+            }
+            savedGuestCgs = true;
+          }
+        } else if (remoteCgs) {
+          nextCgs = sanitizeCgs(remoteCgs);
+        } else if (localCgs) {
+          nextCgs = sanitizeCgs(localCgs);
+        } else {
+          nextCgs = null;
         }
+
+        if (cancelled) {
+          if (shouldSaveGuest) markGuestStatementsForAccountSave();
+          return;
+        }
+        setCasDataState(nextCas);
+        setCgsDataState(nextCgs);
+        saveScopedStatements(uid, nextCas, nextCgs);
+        if (savedGuestCas || savedGuestCgs) clearGuestStatements();
 
         if (Object.keys(pushPayload).length > 0) {
           await setDoc(
@@ -205,6 +318,7 @@ export function CasProvider({ children }) {
         }
       } catch (err) {
         console.error("Failed to sync CAS/CGS with Firestore:", err);
+        if (shouldSaveGuest) markGuestStatementsForAccountSave();
         if (!cancelled) {
           setCloudError("Could not sync statements with cloud. Kept locally in this browser.");
         }
@@ -217,14 +331,14 @@ export function CasProvider({ children }) {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [uid, authLoading]);
 
-  const persistFieldToCloud = async (field, value) => {
-    if (!user?.uid || !isFirebaseConfigured || !db) return;
+  const persistFieldToCloud = async (field, value, expectedUid = uid) => {
+    if (!expectedUid || expectedUid !== uid || !isFirebaseConfigured || !db) return;
     setCloudSyncing(true);
     setCloudError(null);
     try {
-      const ref = doc(db, "users", user.uid);
+      const ref = doc(db, "users", expectedUid);
       await setDoc(
         ref,
         {
@@ -241,31 +355,41 @@ export function CasProvider({ children }) {
     }
   };
 
-  const setCasData = (data) => {
+  const setCasData = (data, expectedUid = uid) => {
+    if ((expectedUid || null) !== (uid || null)) return false;
     const clean = sanitizeCas(data);
     setCasDataState(clean);
-    saveStored(CAS_STORAGE_KEY, clean);
-    persistFieldToCloud("casStatement", clean);
+    saveStored(scopedKey(CAS_STORAGE_KEY, uid), clean);
+    persistFieldToCloud("casStatement", clean, uid);
+    return true;
   };
 
   const clearCasData = () => {
     setCasDataState(null);
     setLastSyncResult(null);
-    saveStored(CAS_STORAGE_KEY, null);
-    persistFieldToCloud("casStatement", null);
+    saveStored(scopedKey(CAS_STORAGE_KEY, uid), null);
+    persistFieldToCloud("casStatement", null, uid);
   };
 
-  const setCgsData = (data) => {
+  const setCgsData = (data, expectedUid = uid) => {
+    if ((expectedUid || null) !== (uid || null)) return false;
     const clean = sanitizeCgs(data);
     setCgsDataState(clean);
-    saveStored(CGS_STORAGE_KEY, clean);
-    persistFieldToCloud("cgsReport", clean);
+    saveStored(scopedKey(CGS_STORAGE_KEY, uid), clean);
+    persistFieldToCloud("cgsReport", clean, uid);
+    return true;
   };
 
   const clearCgsData = () => {
     setCgsDataState(null);
-    saveStored(CGS_STORAGE_KEY, null);
-    persistFieldToCloud("cgsReport", null);
+    saveStored(scopedKey(CGS_STORAGE_KEY, uid), null);
+    persistFieldToCloud("cgsReport", null, uid);
+  };
+
+  const signInToSaveStatements = async (signInWithGoogle) => {
+    markGuestStatementsForAccountSave();
+    const signedIn = await signInWithGoogle();
+    return signedIn;
   };
 
   return (
@@ -281,6 +405,7 @@ export function CasProvider({ children }) {
         setLastSyncResult,
         cloudSyncing,
         cloudError,
+        signInToSaveStatements,
       }}
     >
       {children}
