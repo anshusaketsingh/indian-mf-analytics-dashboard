@@ -6,6 +6,7 @@ import CapitalGainsImportPanel from "../components/CapitalGainsImportPanel";
 import { useAuth } from "../state/AuthContext";
 import { useFilters } from "../state/FiltersContext";
 import { useCas } from "../state/CasContext";
+import { useSessionState } from "../lib/useSessionState";
 import { enrichHoldingsWithCatalog, keepHoldingsWithInvestment } from "../lib/cdslParser";
 import { parseStatementPdf } from "../lib/statementParser";
 import { parseCgsExcel } from "../lib/cgsParser";
@@ -413,17 +414,17 @@ export default function CasInsightsPage() {
   const [pendingFileName, setPendingFileName] = useState("");
   const [pdfPassword, setPdfPassword] = useState("");
   const [passwordError, setPasswordError] = useState("");
-  const [sortBy, setSortBy] = useState("best"); // best | worst | biggest
-  const [allocBy, setAllocBy] = useState("category"); // category | amc
-  const [rankMetric, setRankMetric] = useState("returnPct"); // returnPct | gain | xirr3Y | cagr3Y
-  const [showTx, setShowTx] = useState(false);
-  const [showCgsSchemes, setShowCgsSchemes] = useState(false);
-  const [ltcgLimit, setLtcgLimit] = useState(125000); // 125000 (statutory) | 150000 (user target)
-  const [selectedGoalOffset, setSelectedGoalOffset] = useState(0); // 0 = next milestone, 1 = milestone after
-  const [expectedReturn, setExpectedReturn] = useState(12);
-  const [customMonths, setCustomMonths] = useState(null);
-  const [customPace, setCustomPace] = useState(null);
-  const [lumpsum, setLumpsum] = useState(0);
+  const [sortBy, setSortBy] = useSessionState("imf_cas_sort", "best"); // best | worst | biggest
+  const [allocBy, setAllocBy] = useSessionState("imf_cas_alloc", "category"); // category | amc
+  const [rankMetric, setRankMetric] = useSessionState("imf_cas_rank_metric", "returnPct"); // returnPct | gain | xirr3Y | cagr3Y
+  const [showTx, setShowTx] = useSessionState("imf_cas_show_tx", false);
+  const [showCgsSchemes, setShowCgsSchemes] = useSessionState("imf_cas_show_cgs", false);
+  const [ltcgLimit, setLtcgLimit] = useSessionState("imf_cas_ltcg_limit", 125000); // 125000 (statutory) | 150000 (user target)
+  const [selectedGoalOffset, setSelectedGoalOffset] = useSessionState("imf_cas_goal_offset", 0); // 0 = next milestone, 1 = milestone after
+  const [expectedReturn, setExpectedReturn] = useSessionState("imf_cas_expected_return", 12);
+  const [customMonths, setCustomMonths] = useSessionState("imf_cas_custom_months", null);
+  const [customPace, setCustomPace] = useSessionState("imf_cas_custom_pace", null);
+  const [lumpsum, setLumpsum] = useSessionState("imf_cas_lumpsum", 0);
 
   const dark = theme === "dark";
   const lineColor = dark ? "#d4d4d8" : "#27272a";

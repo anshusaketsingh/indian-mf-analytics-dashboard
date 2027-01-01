@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React from "react";
+import { useSessionState } from "../lib/useSessionState";
 import { BarChart2, List, Star } from "lucide-react";
 import PlotlyChart from "./PlotlyChart";
 import { formatPct } from "../lib/fundLogic";
@@ -12,8 +13,9 @@ export default function LeaderboardCard({
   metricLabel,
   periodLabel,
   highlightAll = false,
+  viewKey,
 }) {
-  const [viewMode, setViewMode] = useState("table");
+  const [viewMode, setViewMode] = useSessionState(`imf_leader_view_${viewKey || title}`, "table");
   const { setSelectedFund, toggleInvested, theme, rankHistory } = useFilters();
 
   const invColor = theme === "dark" ? "#c7d2fe" : "#312e81";

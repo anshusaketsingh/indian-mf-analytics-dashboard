@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useSessionState } from "../lib/useSessionState";
 import { ChevronLeft, LogIn, Plus } from "lucide-react";
 import PlotlyChart from "../components/PlotlyChart";
 import ManageWatchlistModal from "../components/ManageWatchlistModal";
@@ -89,11 +90,11 @@ export default function RankChartPage() {
   const accentPrimary = theme === "dark" ? "#a5b4fc" : "#3730a3";
   const alertColor = theme === "dark" ? "#f87171" : "#b42318";
 
-  const [tab, setTab] = useState("rolling");
-  const [sipMonthly, setSipMonthly] = useState(10000);
+  const [tab, setTab] = useSessionState("imf_portfolio_chart_tab", "rolling");
+  const [sipMonthly, setSipMonthly] = useSessionState("imf_portfolio_sip_monthly", 10000);
   const [manageOpen, setManageOpen] = useState(false);
-  const [selectedCategory, setSelectedCategory] = useState(null);
-  const [allocBy, setAllocBy] = useState("category");
+  const [selectedCategory, setSelectedCategory] = useSessionState("imf_portfolio_alloc_selection", null);
+  const [allocBy, setAllocBy] = useSessionState("imf_portfolio_alloc_by", "category");
   const [allocCompact, setAllocCompact] = useState(
     () => typeof window !== "undefined" && window.matchMedia("(max-width: 720px)").matches
   );

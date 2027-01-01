@@ -215,6 +215,7 @@ export default function LeadersPage() {
             metricLabel={metricLabel}
             periodLabel={periodLabel}
             highlightAll
+            viewKey="my-funds"
           />
         )}
       </section>
@@ -234,6 +235,7 @@ export default function LeadersPage() {
           {categoryBoards.map((board) => (
             <LeaderboardCard
               key={board.id}
+              viewKey={board.id}
               title={board.title}
               rows={board.rows}
               totalInCategory={board.totalInCategory}

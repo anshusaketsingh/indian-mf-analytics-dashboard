@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo } from "react";
+import { useSessionState } from "../lib/useSessionState";
 import { Download, Star, ArrowUpDown, X } from "lucide-react";
 import PlotlyChart from "../components/PlotlyChart";
 import { findNavSeries, fundAlertTone } from "../lib/fundScore";
@@ -45,15 +46,15 @@ export default function DetailsPage() {
       lossValue: fund?.selectedVal ?? getMetricValue(fund, metricKey, periodIndex),
     });
 
-  const [categoryFilter, setCategoryFilter] = useState("All");
-  const [fundHouseFilter, setFundHouseFilter] = useState("All");
-  const [investedOnly, setInvestedOnly] = useState(false);
-  const [sortCol, setSortCol] = useState("selected");
-  const [sortDir, setSortDir] = useState("desc");
-  const [page, setPage] = useState(1);
+  const [categoryFilter, setCategoryFilter] = useSessionState("imf_screener_category", "All");
+  const [fundHouseFilter, setFundHouseFilter] = useSessionState("imf_screener_amc", "All");
+  const [investedOnly, setInvestedOnly] = useSessionState("imf_screener_invested_only", false);
+  const [sortCol, setSortCol] = useSessionState("imf_screener_sort_col", "selected");
+  const [sortDir, setSortDir] = useSessionState("imf_screener_sort_dir", "desc");
+  const [page, setPage] = useSessionState("imf_screener_page", 1);
 
-  const [compareIds, setCompareIds] = useState([]);
-  const [showCompare, setShowCompare] = useState(false);
+  const [compareIds, setCompareIds] = useSessionState("imf_screener_compare_ids", []);
+  const [showCompare, setShowCompare] = useSessionState("imf_screener_show_compare", false);
 
   const metricLabel = METRICS.find((m) => m.key === metricKey)?.label || "SIP XIRR";
 
