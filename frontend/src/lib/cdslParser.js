@@ -36,7 +36,7 @@ export function parseIndianNumber(str) {
 /**
  * Groups pdfjs text items on a page into visual lines sorted top-to-bottom.
  */
-function extractPageLines(items, yTolerance = 3.5) {
+export function extractPageLines(items, yTolerance = 3.5) {
   const cleanItems = items
     .filter((it) => it.str && it.str.trim().length > 0)
     .map((it) => ({

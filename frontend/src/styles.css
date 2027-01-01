@@ -1101,6 +1101,101 @@ h1, h2, h3, h4 {
   color: var(--muted);
 }
 
+.ci-connect {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ci-connect.is-compact {
+  padding: 18px 20px;
+}
+
+.ci-connect-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.ci-connect-head h2 {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-top: 4px;
+}
+
+.ci-connect-head p {
+  max-width: 680px;
+  color: var(--muted);
+  margin: 8px 0 0;
+  font-size: 13.5px;
+}
+
+.ci-source-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ci-source-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ci-source-tab span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ci-source-tab.is-active {
+  border-color: var(--text-secondary);
+  background: var(--surface-subtle);
+}
+
+.ci-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+}
+
+.ci-connect-note {
+  margin: 0;
+}
+
+.ci-drop-compact {
+  padding: 28px 20px;
+  align-items: center;
+}
+
+.ci-drop-compact .ci-drop-note {
+  margin-top: 8px;
+}
+
+@media (max-width: 700px) {
+  .ci-source-tabs {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Topbar */
 .ci-topbar {
   display: flex;
@@ -1186,6 +1281,52 @@ h1, h2, h3, h4 {
   width: 100%;
   accent-color: var(--text);
   cursor: pointer;
+}
+
+.ci-chart-empty {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  text-align: center;
+  overflow: hidden;
+}
+
+.ci-chart-empty strong {
+  position: relative;
+  z-index: 1;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.ci-chart-empty .ci-small {
+  position: relative;
+  z-index: 1;
+  max-width: 280px;
+}
+
+.ci-chart-empty-bars {
+  position: absolute;
+  inset: 28px 22px 36px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.ci-chart-empty-bars span {
+  flex: 1;
+  border-radius: 4px 4px 0 0;
+  background: var(--border);
 }
 
 /* Split */
@@ -1409,6 +1550,29 @@ h1, h2, h3, h4 {
 /* Sync */
 .ci-sync {
   padding: 14px 20px;
+}
+
+.ci-watch-lists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.ci-watch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+}
+
+@media (max-width: 760px) {
+  .ci-watch-lists {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Transactions */

@@ -82,6 +82,8 @@ function sanitizeCas(data) {
       mfFoliosValue: data.meta?.mfFoliosValue || 0,
       dematValue: data.meta?.dematValue || 0,
       folioCount: data.meta?.folioCount || 0,
+      source: data.meta?.source || data.source || "",
+      statementType: data.meta?.statementType || "",
     },
     summary: data.summary ? JSON.parse(JSON.stringify(data.summary)) : {},
     monthlyValuation: Array.isArray(data.monthlyValuation)

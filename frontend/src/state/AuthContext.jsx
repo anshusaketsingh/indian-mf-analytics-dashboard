@@ -221,6 +221,16 @@ export function AuthProvider({ children }) {
    * Merges missing funds (e.g., from an uploaded CDSL CAS statement) into the user's
    * preferred watchlist. Automatically persists to Firestore if signed in.
    */
+  const persistWatchlist = async (nextList) => {
+    const next = Array.from(new Set((nextList || []).filter(Boolean))).sort();
+    if (!user) {
+      setWatchlist(next);
+      return { total: next.length, persisted: false };
+    }
+    const ok = await saveWatchlist(next);
+    return { total: next.length, persisted: ok };
+  };
+
   const mergeWatchlistFunds = async (candidateFunds = []) => {
     const cleanCandidates = Array.from(new Set(candidateFunds.filter(Boolean)));
     const currentSet = new Set(watchlist);
@@ -231,14 +241,28 @@ export function AuthProvider({ children }) {
     }
 
     const merged = Array.from(new Set([...watchlist, ...missing])).sort();
+    const saved = await persistWatchlist(merged);
+    return { added: missing, total: saved.total, persisted: saved.persisted };
+  };
 
-    if (!user) {
-      setWatchlist(merged);
-      return { added: missing, total: merged.length, persisted: false };
+  const removeWatchlistFunds = async (candidateFunds = []) => {
+    const removeSet = new Set((candidateFunds || []).filter(Boolean));
+    const removed = watchlist.filter((name) => removeSet.has(name));
+    if (removed.length === 0) {
+      return { removed: [], total: watchlist.length, persisted: Boolean(user) };
     }
+    const next = watchlist.filter((name) => !removeSet.has(name));
+    const saved = await persistWatchlist(next);
+    return { removed, total: saved.total, persisted: saved.persisted };
+  };
 
-    const ok = await saveWatchlist(merged);
-    return { added: missing, total: merged.length, persisted: ok };
+  const replaceWatchlistFunds = async (candidateFunds = []) => {
+    const next = Array.from(new Set((candidateFunds || []).filter(Boolean))).sort();
+    const nextSet = new Set(next);
+    const added = next.filter((name) => !watchlist.includes(name));
+    const removed = watchlist.filter((name) => !nextSet.has(name));
+    const saved = await persistWatchlist(next);
+    return { added, removed, total: saved.total, persisted: saved.persisted };
   };
 
   return (
@@ -261,6 +285,8 @@ export function AuthProvider({ children }) {
         saveWatchlist,
         clearWatchlist,
         mergeWatchlistFunds,
+        removeWatchlistFunds,
+        replaceWatchlistFunds,
       }}
     >
       {children}

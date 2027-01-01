@@ -1,10 +1,13 @@
 import React, { useMemo, useRef, useState } from "react";
 import { Upload, Download, Trash2, Lock, ChevronDown } from "lucide-react";
 import PlotlyChart from "../components/PlotlyChart";
+import StatementImportPanel from "../components/StatementImportPanel";
+import CapitalGainsImportPanel from "../components/CapitalGainsImportPanel";
 import { useAuth } from "../state/AuthContext";
 import { useFilters } from "../state/FiltersContext";
 import { useCas } from "../state/CasContext";
-import { parseCdslCasPdf, enrichHoldingsWithCatalog } from "../lib/cdslParser";
+import { enrichHoldingsWithCatalog } from "../lib/cdslParser";
+import { parseStatementPdf } from "../lib/statementParser";
 import { parseCgsExcel } from "../lib/cgsParser";
 
 const AMC_GREYS_LIGHT = [
@@ -96,6 +99,34 @@ function monthsToTarget(current, target, monthlySip, annualReturnPct) {
   return null;
 }
 
+const CAS_MONTHS = {
+  jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+  jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
+};
+
+function parseCasDate(value) {
+  const text = String(value || "").trim();
+  const numeric = text.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if (numeric) return new Date(Number(numeric[3]), Number(numeric[2]) - 1, Number(numeric[1]));
+  const named = text.match(/^(\d{2})-([A-Za-z]{3})-(\d{4})$/);
+  if (!named) return null;
+  const month = CAS_MONTHS[named[2].toLowerCase()];
+  if (month === undefined) return null;
+  return new Date(Number(named[3]), month, Number(named[1]));
+}
+
+function recentStatementTransactions(casData) {
+  const txs = casData?.transactions || [];
+  const asOn = parseCasDate(casData?.meta?.asOnDate) || parseCasDate(casData?.meta?.periodTo);
+  if (!asOn) return txs;
+  const start = new Date(asOn);
+  start.setDate(start.getDate() - 31);
+  return txs.filter((tx) => {
+    const date = parseCasDate(tx.date);
+    return date && date >= start && date <= asOn;
+  });
+}
+
 /**
  * Monthly SIP required to reach target from current corpus in N months at annualReturnPct.
  */
@@ -107,6 +138,29 @@ function monthlyNeeded(current, target, months, annualReturnPct) {
   const futureCurrent = current * growthFactor;
   if (futureCurrent >= target) return 0;
   return (target - futureCurrent) / ((growthFactor - 1) / r);
+}
+
+function chartUnavailableHint(casData, chartName) {
+  const source = casData?.meta?.source;
+  const statementType = casData?.meta?.statementType;
+  if (statementType === "summary" || source === "mfcentral") {
+    return "Needs 12-month history from a CDSL CAS.";
+  }
+  return `${chartName} is not in this statement.`;
+}
+
+function ChartUnavailable({ hint, height = 290 }) {
+  return (
+    <div className="ci-chart-empty" style={{ minHeight: height }} role="status">
+      <div className="ci-chart-empty-bars" aria-hidden="true">
+        {[38, 52, 46, 61, 70, 58, 74, 67, 80, 73, 85, 90].map((barHeight, index) => (
+          <span key={index} style={{ height: `${barHeight}%` }} />
+        ))}
+      </div>
+      <strong>Data not available</strong>
+      {hint ? <span className="ci-muted ci-small">{hint}</span> : null}
+    </div>
+  );
 }
 
 function formatDuration(months) {
@@ -168,7 +222,15 @@ function exportCsv(rows, asOn) {
 }
 
 export default function CasInsightsPage() {
-  const { user, watchlist, mergeWatchlistFunds, signInAndSaveGuestSession, saving } = useAuth();
+  const {
+    user,
+    watchlist,
+    mergeWatchlistFunds,
+    removeWatchlistFunds,
+    replaceWatchlistFunds,
+    signInAndSaveGuestSession,
+    saving,
+  } = useAuth();
   const { funds, investedSet, toggleInvested, setSelectedFund, theme } = useFilters();
   const {
     casData,
@@ -214,10 +276,10 @@ export default function CasInsightsPage() {
     setPasswordError("");
     const uploadUid = user?.uid || null;
     try {
-      const parsed = await parseCdslCasPdf(buffer, password);
+      const parsed = await parseStatementPdf(buffer, password);
       if (!parsed.holdings.length && !parsed.monthlyValuation.length) {
         throw new Error(
-          "Could not recognize CDSL statement tables. Please upload a valid CDSL CAS PDF."
+          "Could not read this PDF. Upload a CDSL CAS, or a Summary or Detailed CAS from MF Central, CAMS, or KFintech."
         );
       }
       if ((user?.uid || null) !== uploadUid) {
@@ -245,8 +307,8 @@ export default function CasInsightsPage() {
         setPendingFileName(fileName);
         setPasswordError(
           password
-            ? "Incorrect password. Try your PAN in UPPERCASE."
-            : "This PDF is password-protected (usually your PAN in UPPERCASE)."
+            ? "Incorrect password. CDSL and DigiLocker files usually use PAN in UPPERCASE. MF Central / CAMS files use the password set when the statement was requested."
+            : "This PDF is password-protected. Try PAN in UPPERCASE for CDSL / DigiLocker, or the password set on MF Central / CAMS."
         );
       } else {
         setParseError(err?.message || "Could not read this PDF.");
@@ -376,8 +438,12 @@ export default function CasInsightsPage() {
     };
   }, [fundRows, rankMetric]);
 
+  const hasCostBasis = Boolean(story && story.invested > 0);
+
+  const recentTxs = useMemo(() => recentStatementTransactions(casData), [casData]);
+
   const cashflow = useMemo(() => {
-    const txs = casData?.transactions || [];
+    const txs = recentTxs;
     let sipInflow = 0;
     let lumpInflow = 0;
     let outflow = 0;
@@ -408,11 +474,11 @@ export default function CasInsightsPage() {
       redeemCount,
       count: txs.length,
     };
-  }, [casData]);
+  }, [recentTxs]);
 
   // Existing Monthly SIPs grouped by Fund
   const monthlySips = useMemo(() => {
-    const txs = (casData?.transactions || []).filter(
+    const txs = recentTxs.filter(
       (t) => t.type === "SIP" && (t.amount || 0) > 0
     );
     const byIsin = new Map();
@@ -450,7 +516,7 @@ export default function CasInsightsPage() {
       rows: rows.map((r) => ({ ...r, share: total > 0 ? (r.amount / total) * 100 : 0 })),
       total,
     };
-  }, [casData, enriched]);
+  }, [recentTxs, enriched]);
 
   // Next Big Milestone Planner
   const milestonePlan = useMemo(() => {
@@ -537,7 +603,7 @@ export default function CasInsightsPage() {
     }
 
     // Group SIP transactions by scheme+amc to handle fortnightly/multiple SIPs cleanly
-    const positiveTxs = (casData?.transactions || []).filter((tx) => (tx.amount || 0) > 0);
+    const positiveTxs = recentTxs.filter((tx) => (tx.amount || 0) > 0);
     const sipByScheme = new Map();
     for (const tx of positiveTxs) {
       const amc =
@@ -630,7 +696,7 @@ export default function CasInsightsPage() {
       change: last.valuation - first.valuation,
       changePct: ((last.valuation - first.valuation) / first.valuation) * 100,
     };
-  }, [casData, enriched, story, cashflow]);
+  }, [casData, enriched, story, cashflow, recentTxs]);
 
   const whereMoney = useMemo(() => {
     const map = new Map();
@@ -644,16 +710,27 @@ export default function CasInsightsPage() {
       .sort((a, b) => b.value - a.value);
   }, [fundRows, allocBy]);
 
-  const missing = useMemo(
+  const statementFundNames = useMemo(
     () =>
       Array.from(
-        new Set(
-          fundRows
-            .filter((r) => r.matchedName && !investedSet.has(r.matchedName))
-            .map((r) => r.matchedName)
-        )
-      ),
-    [fundRows, investedSet]
+        new Set(fundRows.map((r) => r.matchedName).filter(Boolean))
+      ).sort(),
+    [fundRows]
+  );
+
+  const missing = useMemo(
+    () => statementFundNames.filter((name) => !investedSet.has(name)),
+    [statementFundNames, investedSet]
+  );
+
+  const extras = useMemo(
+    () => watchlist.filter((name) => !statementFundNames.includes(name)).sort(),
+    [watchlist, statementFundNames]
+  );
+
+  const unmatchedHoldings = useMemo(
+    () => fundRows.filter((r) => !r.matchedName).map((r) => r.name),
+    [fundRows]
   );
 
   /* ---------------- Render ---------------- */
@@ -697,7 +774,7 @@ export default function CasInsightsPage() {
             <input
               type="password"
               className="ci-input"
-              placeholder="PDF password (usually PAN in UPPERCASE)"
+              placeholder="PDF password (PAN for CDSL / DigiLocker, or the CAMS / MF Central password)"
               value={pdfPassword}
               onChange={(e) => setPdfPassword(e.target.value)}
               autoFocus
@@ -716,38 +793,13 @@ export default function CasInsightsPage() {
       {cloudError && <div className="ci-alert">{cloudError}</div>}
 
       {!casData ? (
-        <section
-          className={`ci-drop ${dragging ? "is-drag" : ""}`}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            handleFile(e.dataTransfer?.files?.[0]);
-          }}
-          onClick={() => !parsing && fileInputRef.current?.click()}
-        >
-          <h2>{parsing ? "Reading your statement…" : "Upload CDSL Statement (PDF)"}</h2>
-          <p>
-            Drop your monthly CDSL Consolidated Account Statement here to see which funds are working
-            for you, what you invested in the last month, and what it takes to reach your next milestone.
-          </p>
-          <button
-            type="button"
-            className="ci-btn ci-btn-primary"
-            disabled={parsing}
-            onClick={(e) => {
-              e.stopPropagation();
-              fileInputRef.current?.click();
-            }}
-          >
-            <Upload size={14} /> Choose PDF
-          </button>
-          <span className="ci-drop-note">Parsed locally in your browser. Nothing is uploaded.</span>
-        </section>
+        <StatementImportPanel
+          parsing={parsing}
+          dragging={dragging}
+          onChooseFile={() => fileInputRef.current?.click()}
+          onDragState={setDragging}
+          onDropFile={handleFile}
+        />
       ) : (
         story && (
           <>
@@ -755,7 +807,11 @@ export default function CasInsightsPage() {
             <div className="ci-topbar">
               <div>
                 <div className="ci-eyebrow">
-                  {casData.meta?.periodFrom} – {casData.meta?.periodTo}
+                  {casData.meta?.periodFrom && casData.meta?.periodTo && casData.meta.periodFrom !== casData.meta.periodTo
+                    ? `${casData.meta.periodFrom} – ${casData.meta.periodTo}`
+                    : `As on ${casData.meta?.asOnDate || casData.meta?.periodTo || ""}`}
+                  {casData.meta?.source === "mfcentral" ? " · MF Central / CAMS" : casData.meta?.source === "cdsl" ? " · CDSL" : ""}
+                  {casData.meta?.statementType === "summary" ? " · Summary" : ""}
                   {user ? (
                     <span> · {cloudSyncing ? "Syncing…" : "Synced to Google account"}</span>
                   ) : (
@@ -766,7 +822,7 @@ export default function CasInsightsPage() {
               </div>
               <div className="ci-row">
                 <button className="ci-btn" onClick={() => fileInputRef.current?.click()} disabled={parsing}>
-                  <Upload size={13} /> {parsing ? "Reading…" : "Upload CAS PDF"}
+                  <Upload size={13} /> {parsing ? "Reading…" : "Upload statement PDF"}
                 </button>
                 <button className="ci-btn" onClick={() => cgsInputRef.current?.click()}>
                   <Upload size={13} /> {cgsData ? "Update Capital Gains" : "Upload Capital Gains"}
@@ -779,6 +835,33 @@ export default function CasInsightsPage() {
                 </button>
               </div>
             </div>
+
+            <StatementImportPanel
+              compact
+              parsing={parsing}
+              dragging={dragging}
+              onChooseFile={() => fileInputRef.current?.click()}
+              onDragState={setDragging}
+              onDropFile={handleFile}
+            />
+
+            {casData.meta?.statementType === "summary" && (
+              <section className="ci-card">
+                <strong style={{ fontSize: 13.5 }}>Summary CAS loaded</strong>
+                <div className="ci-muted ci-small">
+                  Holdings, invested amount, and profit/loss come from this Summary CAS. Upload a Detailed CAS to read SIPs and past-month transactions.
+                </div>
+              </section>
+            )}
+
+            {casData.meta?.statementType === "detailed" && story && story.value > 0 && story.invested === 0 && (
+              <section className="ci-card">
+                <strong style={{ fontSize: 13.5 }}>Detailed CAS loaded</strong>
+                <div className="ci-muted ci-small">
+                  This Detailed CAS has holdings and transactions, but not the invested cost. Upload a Summary CAS to read invested amount and profit/loss.
+                </div>
+              </section>
+            )}
 
             {!user && (
               <section className="ci-card ci-sync">
@@ -805,18 +888,29 @@ export default function CasInsightsPage() {
               <div className="ci-sum-cell">
                 <span className="ci-label">Current Value</span>
                 <span className="ci-big">{inr(story.value)}</span>
-                <span className="ci-muted ci-small">Put in {inr(story.invested)}</span>
+                <span className="ci-muted ci-small">
+                  {hasCostBasis ? `Put in ${inr(story.invested)}` : "Invested amount is on Summary CAS"}
+                </span>
               </div>
 
               <div className="ci-sum-cell">
                 <span className="ci-label">Total Profit / Loss</span>
-                <span className={`ci-big ${story.gain >= 0 ? "ci-pos" : "ci-neg"}`}>
-                  {story.gain >= 0 ? "+" : ""}
-                  {inr(story.gain)}
-                </span>
-                <span className="ci-muted ci-small">
-                  {pct(story.returnPct)} · ₹100 is now ₹{story.per100.toFixed(0)}
-                </span>
+                {hasCostBasis ? (
+                  <>
+                    <span className={`ci-big ${story.gain >= 0 ? "ci-pos" : "ci-neg"}`}>
+                      {story.gain >= 0 ? "+" : ""}
+                      {inr(story.gain)}
+                    </span>
+                    <span className="ci-muted ci-small">
+                      {pct(story.returnPct)} · ₹100 is now ₹{story.per100.toFixed(0)}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="ci-big">—</span>
+                    <span className="ci-muted ci-small">Upload Summary CAS for profit/loss</span>
+                  </>
+                )}
               </div>
 
               <div className="ci-sum-cell">
@@ -831,18 +925,27 @@ export default function CasInsightsPage() {
 
               <div className="ci-sum-cell">
                 <span className="ci-label">Funds in Profit</span>
-                <span className="ci-big">
-                  {story.winners}
-                  <span className="ci-muted" style={{ fontWeight: 500, fontSize: 18 }}>
-                    {" "}
-                    / {fundRows.length}
-                  </span>
-                </span>
-                <span className="ci-muted ci-small">
-                  {story.losers > 0
-                    ? `${story.losers} in loss (${inr(story.lossAmount)})`
-                    : "All funds positive"}
-                </span>
+                {hasCostBasis ? (
+                  <>
+                    <span className="ci-big">
+                      {story.winners}
+                      <span className="ci-muted" style={{ fontWeight: 500, fontSize: 18 }}>
+                        {" "}
+                        / {fundRows.length}
+                      </span>
+                    </span>
+                    <span className="ci-muted ci-small">
+                      {story.losers > 0
+                        ? `${story.losers} in loss (${inr(story.lossAmount)})`
+                        : "All funds positive"}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="ci-big">{fundRows.length}</span>
+                    <span className="ci-muted ci-small">Active holdings in this statement</span>
+                  </>
+                )}
               </div>
             </section>
 
@@ -1103,22 +1206,17 @@ export default function CasInsightsPage() {
                 );
               })()
             ) : (
-              <section className="ci-card ci-sync">
-                <div className="ci-row" style={{ justifyContent: "space-between", width: "100%" }}>
-                  <div>
-                    <strong style={{ fontSize: 13.5 }}>Track realised profit &amp; tax-free LTCG headroom</strong>
-                    <div className="ci-muted ci-small">
-                      Upload your MFCentral / CAMS Capital Gains Excel (.xlsx) to see exact FY LTCG, STCG, and remaining tax-free limit.
-                    </div>
-                  </div>
-                  <button className="ci-btn" onClick={() => cgsInputRef.current?.click()}>
-                    <Upload size={13} /> Upload Capital Gains (.xlsx)
-                  </button>
-                </div>
-              </section>
+              <CapitalGainsImportPanel onChooseFile={() => cgsInputRef.current?.click()} />
+            )}
+            {cgsData && (
+              <CapitalGainsImportPanel
+                compact
+                onChooseFile={() => cgsInputRef.current?.click()}
+              />
             )}
 
             {/* Best & Worst Performers (Top 5 / Bottom 5 with Return %, Profit, and 3Y XIRR toggle) */}
+            {hasCostBasis && (
             <section className="ci-split">
               <div className="ci-card">
                 <div className="ci-card-head" style={{ alignItems: "center", flexWrap: "wrap" }}>
@@ -1210,10 +1308,10 @@ export default function CasInsightsPage() {
                 })}
               </div>
             </section>
+            )}
 
             {/* 12M Growth & Category Split (original side-by-side) */}
             <section className="ci-split">
-              {trend && (
                 <div className="ci-card">
                   <div className="ci-card-head">
                     <div>
@@ -1222,11 +1320,14 @@ export default function CasInsightsPage() {
                         Line = Portfolio value · Bars = Invested
                       </span>
                     </div>
+                    {trend && (
                     <span className="ci-muted ci-small">
                       {trend.change >= 0 ? "+" : ""}
                       {inr(trend.change)} ({pct(trend.changePct)})
                     </span>
+                    )}
                   </div>
+                  {trend ? (
                   <PlotlyChart
                     data={[
                       {
@@ -1272,8 +1373,12 @@ export default function CasInsightsPage() {
                     }}
                     style={{ height: "290px" }}
                   />
+                  ) : (
+                    <ChartUnavailable
+                      hint={chartUnavailableHint(casData, "12-month portfolio growth")}
+                    />
+                  )}
                 </div>
-              )}
 
               <div className="ci-card">
                 <div className="ci-card-head" style={{ alignItems: "center" }}>
@@ -1313,8 +1418,7 @@ export default function CasInsightsPage() {
             </section>
 
             {/* Separate 12M Stacked Bar (Left) + Existing Monthly SIPs by Fund (Right) */}
-            {trend && trend.amcSeries?.length > 0 && (
-              <section className="ci-split">
+            <section className="ci-split">
                 <div className="ci-card">
                   <div className="ci-card-head">
                     <div>
@@ -1323,10 +1427,13 @@ export default function CasInsightsPage() {
                         Monthly inflow only · latest exact, prior from active SIPs
                       </span>
                     </div>
+                    {trend?.amcSeries?.length > 0 && (
                     <span className="ci-muted ci-small">
                       12M {inr(trend.total12MInvested)}
                     </span>
+                    )}
                   </div>
+                  {trend?.amcSeries?.length > 0 ? (
                   <PlotlyChart
                     data={[
                       ...trend.amcStackSlots.map((slot, slotIdx) => ({
@@ -1377,6 +1484,12 @@ export default function CasInsightsPage() {
                     }}
                     style={{ height: "340px" }}
                   />
+                  ) : (
+                    <ChartUnavailable
+                      height={340}
+                      hint={chartUnavailableHint(casData, "12-month investment by AMC")}
+                    />
+                  )}
                 </div>
 
                 <div className="ci-card">
@@ -1394,7 +1507,9 @@ export default function CasInsightsPage() {
 
                   {monthlySips.rows.length === 0 ? (
                     <p className="ci-muted ci-small" style={{ margin: "12px 0 0" }}>
-                      No SIP transactions found in this statement period.
+                      {casData.meta?.statementType === "summary"
+                        ? "Summary CAS does not include SIP transactions. Upload a Detailed CAS to see monthly SIPs."
+                        : "No SIP transactions found in this statement period."}
                     </p>
                   ) : (
                     <div className="ci-alloc" style={{ marginTop: 4 }}>
@@ -1430,8 +1545,7 @@ export default function CasInsightsPage() {
                     </div>
                   )}
                 </div>
-              </section>
-            )}
+            </section>
 
             {/* Every Fund at a Glance */}
             <section className="ci-card">
@@ -1474,7 +1588,7 @@ export default function CasInsightsPage() {
                       <div className="ci-report-fund">
                         <div className="ci-report-name">
                           {r.name}
-                          <span className="ci-tag">{r.verdict.label}</span>
+                          {hasCostBasis && <span className="ci-tag">{r.verdict.label}</span>}
                         </div>
                         <div className="ci-muted ci-small">
                           {r.category} · {r.share.toFixed(1)}% share
@@ -1488,7 +1602,7 @@ export default function CasInsightsPage() {
                                   toggleInvested(r.matchedName);
                                 }}
                               >
-                                {inList ? "Watchlisted" : "+ Watchlist"}
+                                {inList ? "Remove" : "+ Watchlist"}
                               </button>
                             </>
                           )}
@@ -1497,30 +1611,36 @@ export default function CasInsightsPage() {
 
                       <div className="ci-report-money">
                         <div className="ci-strong">{inr(r.value)}</div>
-                        <div className="ci-muted ci-small">{inr(r.invested)}</div>
+                        <div className="ci-muted ci-small">{hasCostBasis ? inr(r.invested) : "—"}</div>
                       </div>
 
                       <div className="ci-report-pl">
-                        <div className="ci-report-pl-top">
-                          <span className={`ci-strong ${r.gain >= 0 ? "ci-pos" : "ci-neg"}`}>
-                            {r.gain >= 0 ? "+" : ""}
-                            {inr(r.gain)}
-                          </span>
-                          <span className={`ci-small ${r.gain >= 0 ? "ci-pos" : "ci-neg"}`}>
-                            {pct(r.returnPct)}
-                          </span>
-                        </div>
-                        <div className="ci-bar">
-                          <div
-                            className={`ci-bar-fill ${r.gain >= 0 ? "ci-bg-pos" : "ci-bg-neg"}`}
-                            style={{ width: `${Math.max(w, 2)}%` }}
-                          />
-                        </div>
+                        {hasCostBasis ? (
+                          <>
+                            <div className="ci-report-pl-top">
+                              <span className={`ci-strong ${r.gain >= 0 ? "ci-pos" : "ci-neg"}`}>
+                                {r.gain >= 0 ? "+" : ""}
+                                {inr(r.gain)}
+                              </span>
+                              <span className={`ci-small ${r.gain >= 0 ? "ci-pos" : "ci-neg"}`}>
+                                {pct(r.returnPct)}
+                              </span>
+                            </div>
+                            <div className="ci-bar">
+                              <div
+                                className={`ci-bar-fill ${r.gain >= 0 ? "ci-bg-pos" : "ci-bg-neg"}`}
+                                style={{ width: `${Math.max(w, 2)}%` }}
+                              />
+                            </div>
+                          </>
+                        ) : (
+                          <div className="ci-muted ci-small">Upload Summary CAS</div>
+                        )}
                       </div>
 
                       <div className="ci-report-fd ci-hide-sm">
-                        <span className={`ci-small ci-strong ${r.gain >= 0 ? "ci-pos" : "ci-neg"}`}>
-                          ₹{r.per100.toFixed(0)}
+                        <span className={`ci-small ci-strong ${hasCostBasis && r.gain >= 0 ? "ci-pos" : hasCostBasis ? "ci-neg" : "ci-muted"}`}>
+                          {hasCostBasis ? `₹${r.per100.toFixed(0)}` : "—"}
                         </span>
                         <span className="ci-muted ci-small">
                           {r.avgNav && r.nav
@@ -1539,16 +1659,24 @@ export default function CasInsightsPage() {
               <div className="ci-row" style={{ justifyContent: "space-between", width: "100%" }}>
                 <div>
                   <strong style={{ fontSize: 13.5 }}>
-                    {missing.length === 0
-                      ? `Watchlist synced (${watchlist.length} funds)`
-                      : `${missing.length} active fund${missing.length > 1 ? "s" : ""} missing from watchlist`}
+                    {missing.length === 0 && extras.length === 0
+                      ? `Watchlist matches this statement (${statementFundNames.length} funds)`
+                      : "Update watchlist from this statement"}
                   </strong>
                   <div className="ci-muted ci-small">
-                    {lastSyncResult?.added?.length
-                      ? `Added ${lastSyncResult.added.length} missing fund${lastSyncResult.added.length > 1 ? "s" : ""}${lastSyncResult.persisted ? " and saved to your account." : "."}`
-                      : user
-                        ? "Active funds from your statement stay synced with Leaders, Screener, and Portfolio."
-                        : "Add missing funds here, then use Sign in & Save to keep them on your Google account."}
+                    {lastSyncResult
+                      ? [
+                          lastSyncResult.added?.length
+                            ? `Added ${lastSyncResult.added.length}`
+                            : null,
+                          lastSyncResult.removed?.length
+                            ? `Removed ${lastSyncResult.removed.length}`
+                            : null,
+                          lastSyncResult.persisted ? "Saved to your account." : "Updated in this browser.",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : `${statementFundNames.length} matched fund${statementFundNames.length === 1 ? "" : "s"} in this statement. Add new holdings or remove funds that are no longer on the list.`}
                   </div>
                 </div>
                 <div className="ci-row">
@@ -1564,6 +1692,30 @@ export default function CasInsightsPage() {
                       Add {missing.length} missing
                     </button>
                   )}
+                  {extras.length > 0 && (
+                    <button
+                      className="ci-btn"
+                      disabled={saving}
+                      onClick={async () => {
+                        const res = await removeWatchlistFunds(extras);
+                        setLastSyncResult({ ...res, syncedAt: new Date().toISOString() });
+                      }}
+                    >
+                      Remove {extras.length} extra
+                    </button>
+                  )}
+                  {(missing.length > 0 || extras.length > 0) && (
+                    <button
+                      className="ci-btn"
+                      disabled={saving}
+                      onClick={async () => {
+                        const res = await replaceWatchlistFunds(statementFundNames);
+                        setLastSyncResult({ ...res, syncedAt: new Date().toISOString() });
+                      }}
+                    >
+                      Use statement list
+                    </button>
+                  )}
                   {!user && (
                     <button
                       className="ci-btn"
@@ -1574,6 +1726,50 @@ export default function CasInsightsPage() {
                   )}
                 </div>
               </div>
+
+              {(missing.length > 0 || extras.length > 0 || unmatchedHoldings.length > 0) && (
+                <div className="ci-watch-lists">
+                  {missing.length > 0 && (
+                    <div>
+                      <div className="ci-label">Add from this statement</div>
+                      {missing.map((name) => (
+                        <div key={name} className="ci-watch-row">
+                          <span className="ci-ellipsis">{name}</span>
+                          <button
+                            type="button"
+                            className="ci-link-btn"
+                            onClick={() => toggleInvested(name)}
+                          >
+                            Add
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {extras.length > 0 && (
+                    <div>
+                      <div className="ci-label">Remove, not in this statement</div>
+                      {extras.map((name) => (
+                        <div key={name} className="ci-watch-row">
+                          <span className="ci-ellipsis">{name}</span>
+                          <button
+                            type="button"
+                            className="ci-link-btn"
+                            onClick={() => toggleInvested(name)}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {unmatchedHoldings.length > 0 && (
+                    <div className="ci-muted ci-small">
+                      {unmatchedHoldings.length} holding{unmatchedHoldings.length === 1 ? "" : "s"} could not be matched to the fund catalog, so they cannot be added to the watchlist.
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
 
             {/* Past 1 Month Transactions (collapsible) */}
@@ -1583,7 +1779,7 @@ export default function CasInsightsPage() {
                   <span>
                     <strong>Past 1 month transactions</strong>{" "}
                     <span className="ci-muted ci-small">
-                      · {cashflow.count} entries · {inr(cashflow.totalInvested1M)} invested
+                      · {cashflow.count} {cashflow.count === 1 ? "entry" : "entries"} · {inr(cashflow.totalInvested1M)} invested
                     </span>
                   </span>
                   <ChevronDown
@@ -1593,7 +1789,7 @@ export default function CasInsightsPage() {
                 </button>
                 {showTx && (
                   <div className="ci-tx">
-                    {casData.transactions.map((t, i) => (
+                    {recentTxs.map((t, i) => (
                       <div key={i} className="ci-tx-row">
                         <div className="ci-tx-body">
                           <div className="ci-strong ci-ellipsis">
