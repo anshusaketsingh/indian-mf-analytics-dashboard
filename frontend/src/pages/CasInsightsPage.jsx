@@ -1302,12 +1302,7 @@ export default function CasInsightsPage() {
                         <button
                           key={r}
                           className={expectedReturn === r ? "is-on" : ""}
-                          onClick={() => {
-                            setExpectedReturn(r);
-                            setCustomMonths(null);
-                            setCustomPace(null);
-                            setLumpsum(0);
-                          }}
+                          onClick={() => setExpectedReturn(r)}
                         >
                           {r}%
                         </button>
