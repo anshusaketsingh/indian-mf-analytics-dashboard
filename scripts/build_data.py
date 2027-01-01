@@ -11,7 +11,7 @@ adapted for serverless GitHub Pages hosting (no Flask, Redis, S3, or SSO require
   2. Executes DuckDB SQL over Parquet to compute:
      - frontend/public/data/manifest.json             (freshness metadata & totals)
      - frontend/public/data/funds.json                (enriched fund catalog with all 8 periods x 4 metrics)
-     - frontend/public/data/invested_rank_history.json (12M operational MoM growth, dense rank & NAV trend)
+     - frontend/public/data/invested_rank_history.json (12M operational MoM growth and NAV trend for every catalog fund)
 """
 
 from __future__ import annotations
@@ -244,8 +244,6 @@ def build_payloads(parquet_dir: Path, out_dir: Path) -> None:
 
     invested_set = set(INVESTED_MUTUAL_FUNDS)
     funds_records = []
-    # Keep track of primary scheme code per invested fund (prefer Direct + Growth, then ETF, then highest NAV)
-    invested_candidates: dict[str, list[tuple[int, str, str]]] = {}
 
     for row in rows:
         rec = dict(zip(meta_cols, row))
@@ -261,16 +259,6 @@ def build_payloads(parquet_dir: Path, out_dir: Path) -> None:
         start_dt = _parse_start_date(rec["Scheme_Start_Date"], rec["Scheme_Start_Date_Info"])
         age_months, age_label = _compute_age(start_dt, ref_dt)
         is_invested = name in invested_set
-
-        if is_invested:
-            priority = (
-                0 if (inv_plan == "Direct" and plan_type == "Growth")
-                else 1 if (inv_plan == "ETF" and plan_type == "Growth")
-                else 2 if inv_plan == "Direct"
-                else 3 if inv_plan == "ETF"
-                else 4
-            )
-            invested_candidates.setdefault(name, []).append((priority, code, fund_category))
 
         funds_records.append(
             {
@@ -330,121 +318,103 @@ def build_payloads(parquet_dir: Path, out_dir: Path) -> None:
             }
         )
 
-    # 3. Build Invested Mutual Fund Rank Chart & 12-Month NAV History via DuckDB
-    primary_invested_codes: dict[str, str] = {}
-    for fname, cands in invested_candidates.items():
-        cands.sort(key=lambda x: (x[0], x[1]))
-        primary_invested_codes[cands[0][1]] = fname
-
-    rank_series: dict[str, list[dict[str, Any]]] = {}
-    nav_series: dict[str, list[dict[str, Any]]] = {}
+    # 3. Build monthly MoM and 3-year weekly NAV history for every catalog fund.
+    # Rank is computed in the browser among the funds currently on screen.
+    catalog_codes = {str(fund["id"]) for fund in funds_records if fund.get("id")}
+    history_series: dict[str, dict[str, Any]] = {}
     months_axis: list[str] = []
+    month_index: dict[str, int] = {}
 
-    if primary_invested_codes:
-        codes_sql = ", ".join(f"'{c}'" for c in primary_invested_codes.keys())
-        # Monthly operational NAV, MoM Growth %, and Dense Rank (exact Tableau Rank Chart logic)
-        mom_rows = con.execute(
-            f"""
-            WITH operational_nav AS (
-                SELECT
-                    n.Scheme_Code,
-                    n.NAV_Date,
-                    n.NAV,
-                    DATE_TRUNC('month', n.NAV_Date) AS nav_month
-                FROM read_parquet('{nav_pq}') n
-                LEFT JOIN read_parquet('{hol_pq}') h
-                    ON n.NAV_Date = h.Sensex_Holiday_Date
-                WHERE n.Scheme_Code IN ({codes_sql})
-                  AND n.NAV IS NOT NULL
-                  AND h.Sensex_Holiday_Date IS NULL
-                  AND n.NAV_Weekday NOT IN ('Saturday', 'Sunday')
-                  AND n.NAV_Date >= (DATE '{latest_nav_date}' - INTERVAL 15 MONTH)
-            ),
-            month_end AS (
-                SELECT
-                    Scheme_Code,
-                    nav_month,
-                    MAX(NAV_Date) AS eom_date,
-                    ARG_MAX(NAV, NAV_Date) AS eom_nav
-                FROM operational_nav
-                GROUP BY Scheme_Code, nav_month
-            ),
-            with_mom AS (
-                SELECT
-                    Scheme_Code,
-                    STRFTIME(eom_date, '%Y-%m-%d') AS month_date,
-                    STRFTIME(nav_month, '%b %Y') AS month_label,
-                    eom_nav,
-                    (eom_nav / NULLIF(LAG(eom_nav) OVER (PARTITION BY Scheme_Code ORDER BY nav_month), 0) - 1) * 100.0 AS mom_pct
-                FROM month_end
-            ),
-            ranked AS (
-                SELECT
-                    Scheme_Code,
-                    month_date,
-                    month_label,
-                    eom_nav,
-                    mom_pct,
-                    DENSE_RANK() OVER (PARTITION BY month_label ORDER BY mom_pct DESC) AS mom_rank
-                FROM with_mom
-                WHERE mom_pct IS NOT NULL
-                  AND CAST(month_date AS DATE) > (DATE '{latest_nav_date}' - INTERVAL 12 MONTH)
-            )
-            SELECT Scheme_Code, month_date, month_label, eom_nav, mom_pct, mom_rank
-            FROM ranked
-            ORDER BY month_date ASC, mom_rank ASC
-            """
-        ).fetchall()
-
-        seen_months = set()
-        for code, mdate, mlabel, eom_nav, mom_pct, mrank in mom_rows:
-            fname = primary_invested_codes.get(str(code), str(code))
-            if mlabel not in seen_months:
-                seen_months.add(mlabel)
-                months_axis.append(mlabel)
-            rank_series.setdefault(fname, []).append(
-                {
-                    "date": mdate,
-                    "month": mlabel,
-                    "nav": _clean_num(eom_nav, 4),
-                    "momPct": _clean_num(mom_pct, 2),
-                    "rank": int(mrank),
-                }
-            )
-
-        # Weekly sampled operational NAV series over 3 years for interactive trend charts
-        trend_rows = con.execute(
-            f"""
-            WITH operational_nav AS (
-                SELECT
-                    n.Scheme_Code,
-                    n.NAV_Date,
-                    n.NAV,
-                    DATE_TRUNC('week', n.NAV_Date) AS nav_week
-                FROM read_parquet('{nav_pq}') n
-                LEFT JOIN read_parquet('{hol_pq}') h
-                    ON n.NAV_Date = h.Sensex_Holiday_Date
-                WHERE n.Scheme_Code IN ({codes_sql})
-                  AND n.NAV IS NOT NULL
-                  AND h.Sensex_Holiday_Date IS NULL
-                  AND n.NAV_Weekday NOT IN ('Saturday', 'Sunday')
-                  AND n.NAV_Date >= (DATE '{latest_nav_date}' - INTERVAL 3 YEAR)
-            )
+    mom_rows = con.execute(
+        f"""
+        WITH operational_nav AS (
+            SELECT
+                CAST(n.Scheme_Code AS VARCHAR) AS Scheme_Code,
+                n.NAV_Date,
+                n.NAV,
+                DATE_TRUNC('month', n.NAV_Date) AS nav_month
+            FROM read_parquet('{nav_pq}') n
+            LEFT JOIN read_parquet('{hol_pq}') h
+                ON n.NAV_Date = h.Sensex_Holiday_Date
+            WHERE n.NAV IS NOT NULL
+              AND h.Sensex_Holiday_Date IS NULL
+              AND n.NAV_Weekday NOT IN ('Saturday', 'Sunday')
+              AND n.NAV_Date >= (DATE '{latest_nav_date}' - INTERVAL 15 MONTH)
+        ),
+        month_end AS (
             SELECT
                 Scheme_Code,
-                STRFTIME(MAX(NAV_Date), '%Y-%m-%d') AS dt,
-                ARG_MAX(NAV, NAV_Date) AS nav
+                nav_month,
+                MAX(NAV_Date) AS eom_date,
+                ARG_MAX(NAV, NAV_Date) AS eom_nav
             FROM operational_nav
-            GROUP BY Scheme_Code, nav_week
-            ORDER BY Scheme_Code, dt ASC
-            """
-        ).fetchall()
+            GROUP BY Scheme_Code, nav_month
+        ),
+        with_mom AS (
+            SELECT
+                Scheme_Code,
+                STRFTIME(eom_date, '%Y-%m-%d') AS month_date,
+                STRFTIME(nav_month, '%b %Y') AS month_label,
+                (eom_nav / NULLIF(LAG(eom_nav) OVER (PARTITION BY Scheme_Code ORDER BY nav_month), 0) - 1) * 100.0 AS mom_pct
+            FROM month_end
+        )
+        SELECT Scheme_Code, month_date, month_label, mom_pct
+        FROM with_mom
+        WHERE mom_pct IS NOT NULL
+          AND CAST(month_date AS DATE) > (DATE '{latest_nav_date}' - INTERVAL 12 MONTH)
+        ORDER BY month_date ASC, Scheme_Code ASC
+        """
+    ).fetchall()
 
-        for code, dt_str, nav_val in trend_rows:
-            fname = primary_invested_codes.get(str(code), str(code))
-            nav_series.setdefault(fname, []).append(
-                {"d": dt_str, "v": _clean_num(nav_val, 4)}
-            )
+    for code, _mdate, mlabel, mom_pct in mom_rows:
+        code = str(code)
+        if code not in catalog_codes:
+            continue
+        if mlabel not in month_index:
+            month_index[mlabel] = len(months_axis)
+            months_axis.append(mlabel)
+        entry = history_series.setdefault(code, {"nav": [], "mom": [None] * 0})
+        if len(entry["mom"]) < len(months_axis):
+            entry["mom"].extend([None] * (len(months_axis) - len(entry["mom"])))
+        entry["mom"][month_index[mlabel]] = _clean_num(mom_pct, 2)
+
+    # Pad every monthly series to the shared month axis.
+    for entry in history_series.values():
+        if len(entry["mom"]) < len(months_axis):
+            entry["mom"].extend([None] * (len(months_axis) - len(entry["mom"])))
+
+    trend_rows = con.execute(
+        f"""
+        WITH operational_nav AS (
+            SELECT
+                CAST(n.Scheme_Code AS VARCHAR) AS Scheme_Code,
+                n.NAV_Date,
+                n.NAV,
+                DATE_TRUNC('week', n.NAV_Date) AS nav_week
+            FROM read_parquet('{nav_pq}') n
+            LEFT JOIN read_parquet('{hol_pq}') h
+                ON n.NAV_Date = h.Sensex_Holiday_Date
+            WHERE n.NAV IS NOT NULL
+              AND h.Sensex_Holiday_Date IS NULL
+              AND n.NAV_Weekday NOT IN ('Saturday', 'Sunday')
+              AND n.NAV_Date >= (DATE '{latest_nav_date}' - INTERVAL 3 YEAR)
+        )
+        SELECT
+            Scheme_Code,
+            STRFTIME(MAX(NAV_Date), '%Y-%m-%d') AS dt,
+            ARG_MAX(NAV, NAV_Date) AS nav
+        FROM operational_nav
+        GROUP BY Scheme_Code, nav_week
+        ORDER BY Scheme_Code, dt ASC
+        """
+    ).fetchall()
+
+    for code, dt_str, nav_val in trend_rows:
+        code = str(code)
+        if code not in catalog_codes:
+            continue
+        entry = history_series.setdefault(code, {"nav": [], "mom": [None] * len(months_axis)})
+        entry["nav"].append([dt_str, _clean_num(nav_val, 4)])
 
     holiday_count = int(
         con.execute(f"SELECT COUNT(*) FROM read_parquet('{hol_pq}')").fetchone()[0]
@@ -487,8 +457,7 @@ def build_payloads(parquet_dir: Path, out_dir: Path) -> None:
         json.dumps(
             {
                 "months": months_axis,
-                "rankSeries": rank_series,
-                "navSeries": nav_series,
+                "series": history_series,
             },
             separators=(",", ":"),
         ),
@@ -499,7 +468,7 @@ def build_payloads(parquet_dir: Path, out_dir: Path) -> None:
         f"Built static JSON payloads in {out_dir}:\n"
         f"  - manifest.json (latest NAV: {latest_nav_date}, {total_nav_rows:,} NAV rows)\n"
         f"  - funds.json ({len(funds_records):,} funds)\n"
-        f"  - invested_rank_history.json ({len(rank_series)} invested funds, {len(months_axis)} months)"
+        f"  - invested_rank_history.json ({len(history_series)} funds, {len(months_axis)} months)"
     )
 
 

@@ -23,7 +23,7 @@ export default function FundDetailModal() {
   if (!selectedFund) return null;
 
   const isInvested = investedSet.has(selectedFund.name);
-  const navSeries = rankHistory?.navSeries?.[selectedFund.name] || [];
+  const navSeries = findNavSeries(rankHistory?.navSeries, selectedFund) || [];
   const activeMetric = METRICS.find((m) => m.key === metricKey) || METRICS[3];
   const activeArr = selectedFund[metricKey] || [];
   const barPos = theme === "dark" ? "#818cf8" : "#4338ca";
@@ -31,7 +31,7 @@ export default function FundDetailModal() {
   const selectedVal = getMetricValue(selectedFund, metricKey, periodIndex);
   const fundAlert = fundAlertTone({
     fund: selectedFund,
-    navPoints: findNavSeries(rankHistory?.navSeries, selectedFund.name),
+    navPoints: findNavSeries(rankHistory?.navSeries, selectedFund),
     lossValue: selectedVal,
   });
 

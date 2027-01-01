@@ -285,7 +285,7 @@ function concentrationView(row, destName, destCat, maps) {
 
 function fundRisk(fund, score, navSeries) {
   if (finite(score?.risk)) return score.risk;
-  return scoreFund(fund, findNavSeries(navSeries, fund?.name))?.risk ?? null;
+  return scoreFund(fund, findNavSeries(navSeries, fund))?.risk ?? null;
 }
 
 function betterSwitch(current, challenger) {
@@ -511,6 +511,48 @@ export function fundAlertTone({ fund, navPoints, lossValue } = {}) {
   return isNegativeValue(lossValue) || isWeakRiskReward(fund, navPoints);
 }
 
+/** Why a fund is drawn red: a negative selected return, weak lumpsum risk-to-reward, or both. */
+export function fundAlertDetail({ fund, navPoints, lossValue, metricLabel, periodLabel } = {}) {
+  const loss = isNegativeValue(lossValue);
+  const weak = isWeakRiskReward(fund, navPoints);
+  if (!loss && !weak) {
+    return { alert: false, loss: false, weak: false, reason: null, ratio: null, risk: null, cagr: null, horizon: null };
+  }
+
+  const { score, cagr, horizon, ratio } = lumpsumRiskReward(fund, navPoints);
+  const parts = [];
+  if (loss) {
+    const label = [periodLabel, metricLabel].filter(Boolean).join(" ");
+    const lossText = finite(lossValue) ? `${lossValue > 0 ? "+" : ""}${lossValue.toFixed(2)}%` : "—";
+    parts.push(`${label || "Selected return"} ${lossText}`);
+  }
+  if (weak) {
+    if (isNegativeValue(cagr) || cagr === 0) {
+      const cagrText = finite(cagr) ? `${cagr > 0 ? "+" : ""}${cagr.toFixed(2)}%` : "—";
+      parts.push(`${horizon || "Lumpsum"} CAGR ${cagrText}`);
+    } else if (isNegativeValue(score?.ratio) || score?.ratio === 0) {
+      parts.push(`SIP risk-to-reward ${score.ratio.toFixed(3)}`);
+    } else if (finite(ratio) && finite(score?.risk) && finite(cagr)) {
+      parts.push(
+        `risk-to-reward ${ratio.toFixed(3)} · ${horizon || "3Y"} CAGR ${cagr.toFixed(1)}% / risk ${score.risk.toFixed(2)}`
+      );
+    } else {
+      parts.push(`risk-to-reward below ${WEAK_RISK_REWARD.toFixed(2)}`);
+    }
+  }
+
+  return {
+    alert: true,
+    loss,
+    weak,
+    reason: parts.join(" · "),
+    ratio,
+    risk: finite(score?.risk) ? score.risk : null,
+    cagr,
+    horizon,
+  };
+}
+
 function categoryMedianMetric(funds, getter) {
   const buckets = new Map();
   for (const fund of funds || []) {
@@ -536,10 +578,15 @@ export function categoryMedianCagr3Y(funds) {
   return categoryMedianMetric(funds, (fund) => fund.cagr?.[4]);
 }
 
-export function findNavSeries(navSeries, fundName) {
-  if (!navSeries || !fundName) return null;
-  if (Array.isArray(navSeries[fundName])) return navSeries[fundName];
-  const needle = fundName.toLowerCase();
+export function findNavSeries(navSeries, fundOrName) {
+  if (!navSeries || !fundOrName) return null;
+  if (typeof fundOrName === "object") {
+    const code = fundOrName.id != null ? String(fundOrName.id) : "";
+    if (code && Array.isArray(navSeries[code])) return navSeries[code];
+    return findNavSeries(navSeries, fundOrName.name);
+  }
+  if (Array.isArray(navSeries[fundOrName])) return navSeries[fundOrName];
+  const needle = String(fundOrName).toLowerCase();
   const key = Object.keys(navSeries).find((name) => name.toLowerCase() === needle);
   return key ? navSeries[key] : null;
 }

@@ -618,6 +618,25 @@ h1, h2, h3, h4 {
   margin-top: 2px;
 }
 
+.sip-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 720px) {
+  .sip-card-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .sip-card-head .sip-controls {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
 .alloc-head .segmented {
   flex-wrap: nowrap;
   flex-shrink: 0;

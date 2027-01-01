@@ -6,14 +6,22 @@ import ManageWatchlistModal from "../components/ManageWatchlistModal";
 import { useAuth } from "../state/AuthContext";
 import { useCas } from "../state/CasContext";
 import { useFilters } from "../state/FiltersContext";
-import { METRICS, formatPct, rankFunds } from "../lib/fundLogic";
-import { findNavSeries, fundAlertTone, WEAK_RISK_REWARD } from "../lib/fundScore";
+import { METRICS, PERIOD_SHORT, formatPct, rankFunds } from "../lib/fundLogic";
+import { findNavSeries, fundAlertDetail, fundAlertTone, WEAK_RISK_REWARD } from "../lib/fundScore";
 
 // Cohesive monochrome indigo-slate ramp (deepest -> softest)
 const MONO_LIGHT = [
   "#1e1b4b", "#312e81", "#3730a3", "#4338ca", "#4f46e5",
   "#5b52e8", "#6366f1", "#7578f4", "#818cf8", "#949ffa",
   "#a5b4fc", "#b6c3fd", "#c7d2fe", "#dbe2fe",
+];
+
+const SIP_PERIODS = [
+  { idx: 3, months: 12 },
+  { idx: 4, months: 36 },
+  { idx: 5, months: 60 },
+  { idx: 6, months: 120 },
+  { idx: 7, months: 240 },
 ];
 
 const MONO_DARK = [
@@ -92,6 +100,7 @@ export default function RankChartPage() {
 
   const [tab, setTab] = useSessionState("imf_portfolio_chart_tab", "rolling");
   const [sipMonthly, setSipMonthly] = useSessionState("imf_portfolio_sip_monthly", 10000);
+  const [sipPeriodIndex, setSipPeriodIndex] = useSessionState("imf_portfolio_sip_period", 4);
   const [manageOpen, setManageOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useSessionState("imf_portfolio_alloc_selection", null);
   const [allocBy, setAllocBy] = useSessionState("imf_portfolio_alloc_by", "category");
@@ -119,25 +128,41 @@ export default function RankChartPage() {
     return rankFunds(onlyInv, metricKey, periodIndex, investedSet);
   }, [filteredFunds, investedSet, metricKey, periodIndex]);
 
-  // Only show history series for funds currently in the user's watchlist
+  // Show history for every watchlist fund that has NAV or monthly history.
   const fundNames = useMemo(() => {
-    const available = Object.keys(rankHistory?.rankSeries || {});
-    return available.filter((n) => investedSet.has(n)).sort();
-  }, [rankHistory, investedSet]);
-
-  const alertNames = useMemo(() => {
-    const byName = new Map(investedMeta.map((f) => [f.name, f]));
-    return new Set(
-      fundNames.filter((name) => {
-        const fund = byName.get(name);
-        return fundAlertTone({
-          fund,
-          navPoints: findNavSeries(rankHistory?.navSeries, name),
-          lossValue: fund?.selectedVal,
-        });
+    return investedMeta
+      .filter((fund) => {
+        const nav = findNavSeries(rankHistory?.navSeries, fund);
+        const mom = rankHistory?.rankSeries?.[fund.id] || rankHistory?.rankSeries?.[fund.name];
+        return (Array.isArray(nav) && nav.length > 0) || (Array.isArray(mom) && mom.length > 0);
       })
-    );
-  }, [fundNames, investedMeta, rankHistory]);
+      .map((fund) => fund.name)
+      .sort();
+  }, [rankHistory, investedMeta]);
+
+  const alertDetails = useMemo(() => {
+    const byName = new Map(investedMeta.map((f) => [f.name, f]));
+    const details = new Map();
+    for (const name of fundNames) {
+      const fund = byName.get(name);
+      const detail = fundAlertDetail({
+        fund,
+        navPoints: findNavSeries(rankHistory?.navSeries, name),
+        lossValue: fund?.selectedVal,
+        metricLabel,
+        periodLabel,
+      });
+      if (detail.alert) details.set(name, detail);
+    }
+    return details;
+  }, [fundNames, investedMeta, rankHistory, metricLabel, periodLabel]);
+
+  const alertNames = useMemo(() => new Set(alertDetails.keys()), [alertDetails]);
+
+  const alertHover = (name) => {
+    const reason = alertDetails.get(name)?.reason;
+    return reason ? `<br>Red: ${reason}` : "";
+  };
 
   const seriesColor = (name, idx) =>
     alertNames.has(name) ? alertColor : palette[idx % palette.length];
@@ -183,19 +208,22 @@ export default function RankChartPage() {
     }
   }, [selectedCategory, allocationBreakdown.labels]);
 
+  const sipPeriod = SIP_PERIODS.find((period) => period.idx === sipPeriodIndex) || SIP_PERIODS[1];
+  const sipPeriodLabel = PERIOD_SHORT[sipPeriod.idx] || "3Y";
+
   const sipSim = useMemo(() => {
     const rows = investedMeta
-      .filter((f) => typeof f.sip?.[4] === "number")
+      .filter((f) => typeof f.sip?.[sipPeriod.idx] === "number")
       .map((f) => {
-        const inv = sipMonthly * 36;
-        const val = inv * (1 + f.sip[4] / 100);
-        return { name: f.name, inv, val, gain: val - inv, xirr: f.xirr?.[4] };
+        const inv = sipMonthly * sipPeriod.months;
+        const val = inv * (1 + f.sip[sipPeriod.idx] / 100);
+        return { name: f.name, inv, val, gain: val - inv, xirr: f.xirr?.[sipPeriod.idx] };
       })
       .sort((a, b) => b.val - a.val);
     const totalInv = rows.reduce((a, r) => a + r.inv, 0);
     const totalVal = rows.reduce((a, r) => a + r.val, 0);
     return { rows, totalInv, totalVal, totalGain: totalVal - totalInv };
-  }, [investedMeta, sipMonthly]);
+  }, [investedMeta, sipMonthly, sipPeriod]);
 
   const riskPoints = useMemo(() => {
     const series = rankHistory?.rankSeries || {};
@@ -225,11 +253,11 @@ export default function RankChartPage() {
           y: pts.map((p) => p.v),
           line: { width: idx < 3 ? 2.2 : 1.5, color: seriesColor(name, idx) },
           opacity: idx < 5 ? 0.95 : 0.72,
-          hovertemplate: "<b>" + name + "</b><br>%{x}: %{y:+.1f}%<extra></extra>",
+          hovertemplate: "<b>" + name + "</b><br>%{x}: %{y:+.1f}%" + alertHover(name) + "<extra></extra>",
         };
       })
       .filter(Boolean);
-  }, [rankHistory, fundNames, palette, alertNames, alertColor]);
+  }, [rankHistory, fundNames, palette, alertNames, alertColor, alertDetails]);
 
   const rebasedTraces = useMemo(() => {
     const series = rankHistory?.navSeries || {};
@@ -251,16 +279,39 @@ export default function RankChartPage() {
           cliponaxis: false,
           line: { width: idx < 3 ? 2.2 : 1.5, color: seriesColor(name, idx) },
           opacity: idx < 5 ? 0.95 : 0.72,
-          hovertemplate: "<b>" + name + "</b><br>%{x}: %{y:.1f}<extra></extra>",
+          hovertemplate: "<b>" + name + "</b><br>%{x}: %{y:.1f}" + alertHover(name) + "<extra></extra>",
         };
       })
       .filter(Boolean);
-  }, [rankHistory, fundNames, palette, alertNames, alertColor]);
+  }, [rankHistory, fundNames, palette, alertNames, alertColor, alertDetails]);
 
   const rankTraces = useMemo(() => {
     const series = rankHistory?.rankSeries || {};
+    const months = rankHistory?.months || [];
+    const rankedByMonth = new Map();
+    for (const month of months) {
+      const rows = fundNames
+        .map((name) => {
+          const point = (series[name] || []).find((p) => p.month === month);
+          return point && typeof point.momPct === "number" ? { name, momPct: point.momPct } : null;
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.momPct - a.momPct || a.name.localeCompare(b.name));
+      let rank = 0;
+      let prev = null;
+      const monthRanks = new Map();
+      rows.forEach((row) => {
+        if (prev === null || row.momPct !== prev) rank += 1;
+        prev = row.momPct;
+        monthRanks.set(row.name, rank);
+      });
+      rankedByMonth.set(month, monthRanks);
+    }
+
     return fundNames.map((name, idx) => {
-      const pts = series[name] || [];
+      const pts = (series[name] || [])
+        .map((p) => ({ ...p, rank: rankedByMonth.get(p.month)?.get(name) }))
+        .filter((p) => typeof p.rank === "number");
       return {
         type: "scatter",
         mode: "lines+markers+text",
@@ -275,10 +326,11 @@ export default function RankChartPage() {
         marker: { size: 5, color: seriesColor(name, idx) },
         opacity: 0.85,
         customdata: pts.map((p) => p.momPct),
-        hovertemplate: "<b>" + name + "</b><br>%{x} · Rank #%{y} (%{customdata:+.2f}%)<extra></extra>",
+        hovertemplate:
+          "<b>" + name + "</b><br>%{x} · Rank #%{y} (%{customdata:+.2f}%)" + alertHover(name) + "<extra></extra>",
       };
     });
-  }, [rankHistory, fundNames, palette, alertNames, alertColor]);
+  }, [rankHistory, fundNames, palette, alertNames, alertColor, alertDetails]);
 
   const heatmap = useMemo(() => {
     const months = rankHistory?.months || [];
@@ -303,7 +355,7 @@ export default function RankChartPage() {
             <strong>No funds in your portfolio yet</strong>
             <span>
               {user
-                ? "Add and save your mutual funds to unlock Category Allocation, 3-Year SIP breakdown, and historical analytics."
+                ? "Add and save your mutual funds to unlock Category Allocation, SIP breakdown, and historical analytics."
                 : "Add or paste your mutual funds to preview Portfolio analytics now. Use Sign in & Save to keep that list on your Google account."}
             </span>
           </div>
@@ -351,14 +403,14 @@ export default function RankChartPage() {
           <span className="stat-sub">equal-weighted</span>
         </div>
         <div className="stat-cell">
-          <span className="stat-label">3Y SIP Value ({formatINR(sipMonthly)}/mo each)</span>
+          <span className="stat-label">{sipPeriodLabel} SIP Value ({formatINR(sipMonthly)}/mo each)</span>
           <span className="stat-value">{formatINR(sipSim.totalVal)}</span>
           <span className="stat-sub">
             Invested {formatINR(sipSim.totalInv)} ({sipSim.rows.length} funds)
           </span>
         </div>
         <div className="stat-cell">
-          <span className="stat-label">3Y Net SIP Gain</span>
+          <span className="stat-label">{sipPeriodLabel} Net SIP Gain</span>
           <span className={`stat-value ${sipSim.totalGain >= 0 ? "pos" : "neg"}`}>
             {sipSim.totalGain >= 0 ? "+" : ""}
             {formatINR(sipSim.totalGain)}
@@ -522,21 +574,39 @@ export default function RankChartPage() {
         </div>
 
         <div className="surface">
-          <div className="card-head">
+          <div className="card-head sip-card-head">
             <div>
-              <h3>3-Year SIP Breakdown</h3>
+              <h3>
+                {sipPeriodLabel} SIP Breakdown
+                {sipSim.rows.length > 10 ? " · Top 10" : ""}
+              </h3>
               <span className="card-head-meta">Actual historical AMFI SIP returns</span>
             </div>
-            <select
-              className="select-clean"
-              value={sipMonthly}
-              onChange={(e) => setSipMonthly(Number(e.target.value))}
-            >
-              <option value={5000}>₹5,000 / mo</option>
-              <option value={10000}>₹10,000 / mo</option>
-              <option value={25000}>₹25,000 / mo</option>
-              <option value={50000}>₹50,000 / mo</option>
-            </select>
+            <div className="sip-controls">
+              <select
+                className="select-clean"
+                value={sipPeriod.idx}
+                onChange={(e) => setSipPeriodIndex(Number(e.target.value))}
+                aria-label="SIP period"
+              >
+                {SIP_PERIODS.map((period) => (
+                  <option key={period.idx} value={period.idx}>
+                    {PERIOD_SHORT[period.idx]}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="select-clean"
+                value={sipMonthly}
+                onChange={(e) => setSipMonthly(Number(e.target.value))}
+                aria-label="Monthly SIP amount"
+              >
+                <option value={5000}>₹5,000 / mo</option>
+                <option value={10000}>₹10,000 / mo</option>
+                <option value={25000}>₹25,000 / mo</option>
+                <option value={50000}>₹50,000 / mo</option>
+              </select>
+            </div>
           </div>
           <div className="table-scroll">
             <table className="fin-table">
@@ -574,9 +644,9 @@ export default function RankChartPage() {
                 {tab === "rolling" && "1-year rolling lumpsum return from weekly NAV"}
                 {tab === "rebased" && "3-Year operational NAV indexed to 100"}
                 {tab === "heatmap" && "Trailing 12-month Month-over-Month NAV returns"}
-                {tab === "risk" &&
-                  `12M monthly volatility vs. ${metricLabel} (${periodLabel}) · red = loss or risk-to-reward below ${WEAK_RISK_REWARD.toFixed(2)}`}
+                {tab === "risk" && `12M monthly volatility vs. ${metricLabel} (${periodLabel})`}
                 {tab === "rank" && "Trailing 12-month MoM growth dense rank (#1 at top)"}
+                {` · red = ${periodLabel} ${metricLabel} below 0, or lumpsum risk-to-reward below ${WEAK_RISK_REWARD.toFixed(2)}`}
               </span>
             </div>
 
@@ -666,7 +736,12 @@ export default function RankChartPage() {
                   <tbody>
                     {heatmap.rows.map((row) => (
                       <tr key={row.name} style={{ cursor: "default" }}>
-                        <td className={`fund-title ${alertNames.has(row.name) ? "neg" : ""}`}>{row.name}</td>
+                        <td
+                          className={`fund-title ${alertNames.has(row.name) ? "neg" : ""}`}
+                          title={alertDetails.get(row.name)?.reason || undefined}
+                        >
+                          {row.name}
+                        </td>
                         {row.cells.map((v, i) => {
                           if (v === null || v === undefined) {
                             return (
@@ -731,9 +806,13 @@ export default function RankChartPage() {
                       ),
                       line: { width: 1.5, color: theme === "dark" ? "#09090b" : "#ffffff" },
                     },
-                    customdata: riskPoints.map((p) => [p.name, p.cat]),
+                    customdata: riskPoints.map((p) => [
+                      p.name,
+                      p.cat,
+                      alertDetails.get(p.name)?.reason ? `<br>Red: ${alertDetails.get(p.name).reason}` : "",
+                    ]),
                     hovertemplate:
-                      "<b>%{customdata[0]}</b><br>%{customdata[1]}<br>Volatility: %{x:.2f}%<br>Return: %{y:+.2f}%<extra></extra>",
+                      "<b>%{customdata[0]}</b><br>%{customdata[1]}<br>Volatility: %{x:.2f}%<br>Return: %{y:+.2f}%{customdata[2]}<extra></extra>",
                   },
                 ]}
                 layout={{
@@ -761,6 +840,7 @@ export default function RankChartPage() {
                 style={{ height: "400px" }}
               />
             )}
+
           </div>
         </section>
       )}

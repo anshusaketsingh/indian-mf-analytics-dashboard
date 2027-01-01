@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { PERIODS } from "../lib/fundLogic";
+import { PERIODS, catalogMatchScore } from "../lib/fundLogic";
+import { normalizeRankHistory } from "../lib/rankHistory";
 import { useSessionState } from "../lib/useSessionState";
 import { useAuth } from "./AuthContext";
 
@@ -65,7 +66,7 @@ export function FiltersProvider({ children }) {
         if (cancelled) return;
         setManifest(mData);
         setFunds(fData);
-        setRankHistory(rData);
+        setRankHistory(normalizeRankHistory(rData, fData));
       } catch (err) {
         if (!cancelled) setError(err.message || "Error loading dashboard data");
       } finally {
@@ -85,7 +86,7 @@ export function FiltersProvider({ children }) {
     const ipSet = new Set(investmentPlans);
     const ptSet = new Set(planTypes);
     const q = searchQuery.trim().toLowerCase();
-    return funds.filter((f) => {
+    const visible = funds.filter((f) => {
       const invested = investedSet.has(f.name);
       // Keep portfolio funds visible even when the catalog labels an ETF as
       // Regular/Others, which the default Direct + Growth filters would hide.
@@ -104,6 +105,20 @@ export function FiltersProvider({ children }) {
         return false;
       }
       return true;
+    });
+
+    // Invested names bypass plan filters, so keep only the preferred Direct Growth twin.
+    const preferredInvested = new Map();
+    for (const fund of visible) {
+      if (!investedSet.has(fund.name)) continue;
+      const prev = preferredInvested.get(fund.name);
+      if (!prev || catalogMatchScore(fund) < catalogMatchScore(prev)) {
+        preferredInvested.set(fund.name, fund);
+      }
+    }
+    return visible.filter((fund) => {
+      if (!investedSet.has(fund.name)) return true;
+      return preferredInvested.get(fund.name)?.id === fund.id;
     });
   }, [funds, investmentPlans, planTypes, minAgeMonths, searchQuery, investedSet]);
 
