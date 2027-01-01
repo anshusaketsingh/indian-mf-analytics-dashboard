@@ -13,6 +13,7 @@
  */
 
 import * as pdfjsLib from "pdfjs-dist";
+import { catalogMatchScore } from "./fundLogic";
 
 // Configure Vite-friendly worker URL when running in browser
 if (typeof window !== "undefined" && pdfjsLib.GlobalWorkerOptions) {
@@ -793,24 +794,19 @@ export function enrichHoldingsWithCatalog(holdings, catalogFunds) {
     return holdings.map((h) => ({ ...h, matchedFund: null }));
   }
 
-  // Deduplicate catalog by fund name preferring Direct + Growth
-  const bestByName = new Map();
+  // Collapse Direct/Regular and Growth/IDCW twins that differ only by casing.
+  // Prefer Direct Growth so a Growth holding is not stored under the IDCW name.
+  const bestByNorm = new Map();
   for (const f of catalogFunds) {
-    const score =
-      f.ip === "Direct" && f.pt === "Growth"
-        ? 0
-        : f.ip === "ETF" && f.pt === "Growth"
-        ? 1
-        : f.ip === "Direct"
-        ? 2
-        : 3;
-    const prev = bestByName.get(f.name);
+    const norm = normalizeForMatch(f.name);
+    const score = catalogMatchScore(f);
+    const prev = bestByNorm.get(norm);
     if (!prev || score < prev.score) {
-      bestByName.set(f.name, { fund: f, score });
+      bestByNorm.set(norm, { fund: f, score });
     }
   }
 
-  const indexed = Array.from(bestByName.values()).map(({ fund }) => {
+  const indexed = Array.from(bestByNorm.values()).map(({ fund }) => {
     const norm = normalizeForMatch(fund.name);
     const tokens = significantTokens(fund.name);
     return { fund, norm, tokens, tokenSet: new Set(tokens) };
@@ -818,7 +814,7 @@ export function enrichHoldingsWithCatalog(holdings, catalogFunds) {
 
   const normMap = new Map();
   for (const entry of indexed) {
-    if (!normMap.has(entry.norm)) normMap.set(entry.norm, entry.fund);
+    normMap.set(entry.norm, entry.fund);
   }
 
   return holdings.map((h) => {

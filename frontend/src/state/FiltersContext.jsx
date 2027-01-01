@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { PERIODS } from "../lib/fundLogic";
+import { useSessionState } from "../lib/useSessionState";
 import { useAuth } from "./AuthContext";
 
 const FiltersContext = createContext(null);
@@ -15,14 +16,14 @@ export function FiltersProvider({ children }) {
   const [error, setError] = useState(null);
 
   // Tableau Parameters (default: 1 Year, SIP XIRR)
-  const [periodIndex, setPeriodIndex] = useState(3);
-  const [metricKey, setMetricKey] = useState("xirr");
+  const [periodIndex, setPeriodIndex] = useSessionState("imf_filters_period", 3);
+  const [metricKey, setMetricKey] = useSessionState("imf_filters_metric", "xirr");
 
   // Global Filters (matching Tableau defaults: Direct+ETF, Growth, Age >= 7 months)
-  const [investmentPlans, setInvestmentPlans] = useState(["Direct", "ETF"]);
-  const [planTypes, setPlanTypes] = useState(["Growth"]);
-  const [minAgeMonths, setMinAgeMonths] = useState(7);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [investmentPlans, setInvestmentPlans] = useSessionState("imf_filters_plans", ["Direct", "ETF"]);
+  const [planTypes, setPlanTypes] = useSessionState("imf_filters_plan_types", ["Growth"]);
+  const [minAgeMonths, setMinAgeMonths] = useSessionState("imf_filters_min_age", 7);
+  const [searchQuery, setSearchQuery] = useSessionState("imf_filters_search", "");
   const [selectedFund, setSelectedFund] = useState(null);
 
   // Theme (Light default, persisted)
@@ -85,10 +86,13 @@ export function FiltersProvider({ children }) {
     const ptSet = new Set(planTypes);
     const q = searchQuery.trim().toLowerCase();
     return funds.filter((f) => {
-      if (ipSet.size > 0 && !ipSet.has(f.ip)) return false;
-      if (ptSet.size > 0 && !ptSet.has(f.pt)) return false;
-      if (minAgeMonths > 0 && (f.ageM === null || f.ageM < minAgeMonths)) {
-        if (!investedSet.has(f.name)) return false;
+      const invested = investedSet.has(f.name);
+      // Keep portfolio funds visible even when the catalog labels an ETF as
+      // Regular/Others, which the default Direct + Growth filters would hide.
+      if (!invested && ipSet.size > 0 && !ipSet.has(f.ip)) return false;
+      if (!invested && ptSet.size > 0 && !ptSet.has(f.pt)) return false;
+      if (!invested && minAgeMonths > 0 && (f.ageM === null || f.ageM < minAgeMonths)) {
+        return false;
       }
       if (
         q &&

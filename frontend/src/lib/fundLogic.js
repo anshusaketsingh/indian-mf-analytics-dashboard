@@ -26,6 +26,18 @@ export const METRICS = [
   { key: "xirr", label: "SIP XIRR" },
 ];
 
+/** Lower is better. Direct Growth wins over a differently cased IDCW or Bonus twin. */
+export function catalogMatchScore(fund) {
+  const plan = fund?.ip;
+  const type = fund?.pt;
+  if (plan === "Direct" && type === "Growth") return 0;
+  if (plan === "ETF" && (type === "Growth" || type === "Others")) return 1;
+  if (plan === "Direct" && type === "Others") return 2;
+  if (type === "Growth") return 3;
+  if (plan === "Direct" || plan === "ETF") return 4;
+  return 5;
+}
+
 export const LEADER_CATEGORIES = [
   {
     id: "large-cap",
@@ -241,12 +253,22 @@ export function matchPastedFunds(rawText, catalog) {
 
   const exactMap = new Map();
   const normMap = new Map();
-  const indexed = catalog.map((item) => {
+  for (const item of catalog) {
+    const lower = item.name.toLowerCase().trim();
+    const norm = normalizeFundKey(item.name);
+    const prevExact = exactMap.get(lower);
+    if (!prevExact || catalogMatchScore(item) < catalogMatchScore(prevExact)) {
+      exactMap.set(lower, item);
+    }
+    const prevNorm = normMap.get(norm);
+    if (!prevNorm || catalogMatchScore(item) < catalogMatchScore(prevNorm)) {
+      normMap.set(norm, item);
+    }
+  }
+  const indexed = Array.from(normMap.values()).map((item) => {
     const lower = item.name.toLowerCase().trim();
     const norm = normalizeFundKey(item.name);
     const tokens = significantTokens(item.name);
-    if (!exactMap.has(lower)) exactMap.set(lower, item);
-    if (!normMap.has(norm)) normMap.set(norm, item);
     return { item, lower, norm, tokens, tokenSet: new Set(tokens) };
   });
 
