@@ -5,7 +5,7 @@
  */
 
 import * as pdfjsLib from "pdfjs-dist";
-import { extractPageLines, parseIndianNumber } from "./cdslParser";
+import { extractPageLines, keepHoldingsWithInvestment, parseIndianNumber } from "./cdslParser";
 import { looksLikeCamsSummary, parseCamsSummaryFromLines } from "./camsCasSummaryParser";
 
 if (typeof window !== "undefined" && pdfjsLib.GlobalWorkerOptions) {
@@ -348,11 +348,12 @@ export function parseCamsCasFromLines(pagesLines) {
   if (pendingTx) consumeTransaction(pendingTx);
   if (inScheme) pushHolding();
 
-  const folioSet = new Set(holdings.map((h) => h.folioNo).filter(Boolean));
+  const funded = keepHoldingsWithInvestment(holdings);
+  const folioSet = new Set(funded.map((h) => h.folioNo).filter(Boolean));
   meta.folioCount = folioSet.size;
 
-  const totalInvested = holdings.reduce((s, h) => s + (h.invested || 0), 0);
-  const totalMfValuation = holdings.reduce((s, h) => s + (h.valuation || 0), 0);
+  const totalInvested = funded.reduce((s, h) => s + (h.invested || 0), 0);
+  const totalMfValuation = funded.reduce((s, h) => s + (h.valuation || 0), 0);
   const totalPnl = totalMfValuation - totalInvested;
   if (!meta.mfFoliosValue) meta.mfFoliosValue = Number(totalMfValuation.toFixed(2));
   if (!meta.totalValue) meta.totalValue = meta.mfFoliosValue;
@@ -368,11 +369,11 @@ export function parseCamsCasFromLines(pagesLines) {
       totalPortfolioValue: Number((meta.totalValue || totalMfValuation).toFixed(2)),
       totalPnl: Number(totalPnl.toFixed(2)),
       totalPnlPct: totalInvested > 0 ? Number(((totalPnl / totalInvested) * 100).toFixed(2)) : 0,
-      activeHoldingsCount: holdings.filter((h) => h.isActive).length,
-      closedHoldingsCount: holdings.filter((h) => !h.isActive).length,
+      activeHoldingsCount: funded.filter((h) => h.isActive).length,
+      closedHoldingsCount: funded.filter((h) => !h.isActive).length,
     },
     monthlyValuation: [],
-    holdings,
+    holdings: funded,
     transactions,
   };
 }

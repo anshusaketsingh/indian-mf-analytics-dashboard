@@ -4,7 +4,7 @@
  * It does not include SIPs or transaction history.
  */
 
-import { parseIndianNumber } from "./cdslParser";
+import { keepHoldingsWithInvestment, parseIndianNumber } from "./cdslParser";
 
 const FOLIO_RE = /^(\d{6,16})\s+(.*)$/;
 const CLIENT_RE = /^(\d{8}-\d{8})\s+(.*)$/;
@@ -179,15 +179,21 @@ export function parseCamsSummaryFromLines(pagesLines) {
   }
 
   const active = holdings.filter((h) => h.isActive);
-  const soaHoldings = active.filter((h) => !h.folioNo.includes("-"));
-  const dematHoldings = active.filter((h) => h.folioNo.includes("-"));
+  const funded = keepHoldingsWithInvestment(active);
+  const droppedZeroInvestment = funded.length !== active.length;
+  const soaHoldings = funded.filter((h) => !h.folioNo.includes("-"));
+  const dematHoldings = funded.filter((h) => h.folioNo.includes("-"));
   const totalInvested = soaHoldings.reduce((s, h) => s + (h.invested || 0), 0);
-  const totalMfValuation = soaTotal || soaHoldings.reduce((s, h) => s + (h.valuation || 0), 0);
-  const totalDematValuation = dematTotal || dematHoldings.reduce((s, h) => s + (h.valuation || 0), 0);
+  const totalMfValuation = droppedZeroInvestment
+    ? soaHoldings.reduce((s, h) => s + (h.valuation || 0), 0)
+    : soaTotal || soaHoldings.reduce((s, h) => s + (h.valuation || 0), 0);
+  const totalDematValuation = droppedZeroInvestment
+    ? dematHoldings.reduce((s, h) => s + (h.valuation || 0), 0)
+    : dematTotal || dematHoldings.reduce((s, h) => s + (h.valuation || 0), 0);
   const totalPortfolioValue = Number((totalMfValuation + totalDematValuation).toFixed(2));
   const totalPnl = totalMfValuation - totalInvested;
-  const asOnDate = asOn ? asOn[1] : active.find((h) => h.asOnDate)?.asOnDate || "";
-  const folioSet = new Set(active.map((h) => h.folioNo).filter(Boolean));
+  const asOnDate = asOn ? asOn[1] : funded.find((h) => h.asOnDate)?.asOnDate || "";
+  const folioSet = new Set(funded.map((h) => h.folioNo).filter(Boolean));
 
   return {
     parsedAt: new Date().toISOString(),
@@ -213,11 +219,11 @@ export function parseCamsSummaryFromLines(pagesLines) {
       totalPortfolioValue,
       totalPnl: Number(totalPnl.toFixed(2)),
       totalPnlPct: totalInvested > 0 ? Number(((totalPnl / totalInvested) * 100).toFixed(2)) : 0,
-      activeHoldingsCount: active.length,
-      closedHoldingsCount: holdings.length - active.length,
+      activeHoldingsCount: funded.length,
+      closedHoldingsCount: holdings.length - funded.length,
     },
     monthlyValuation: [],
-    holdings: active,
+    holdings: funded,
     transactions: [],
   };
 }

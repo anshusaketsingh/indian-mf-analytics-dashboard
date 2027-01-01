@@ -184,6 +184,12 @@ function Shell() {
       </header>
 
       <main className="main-content">
+        <aside className="site-disclaimer" role="note">
+          <strong>Disclaimer.</strong> This dashboard is a personal pet project. Do not use it
+          to take final investment decisions. We are not liable for any losses. Always talk to
+          a financial expert before making any decision.
+        </aside>
+
         {authError && (
           <div className="auth-banner">
             <span>{authError}</span>
@@ -212,6 +218,11 @@ function Shell() {
           </Routes>
         )}
       </main>
+
+      <footer className="site-footer">
+        This dashboard is a personal pet project and is not investment advice. We are not
+        liable for any losses. Always consult a financial expert before taking any decision.
+      </footer>
 
       <FundDetailModal />
     </div>

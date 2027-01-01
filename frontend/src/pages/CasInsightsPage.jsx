@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Upload, Download, Trash2, Lock, ChevronDown } from "lucide-react";
 import PlotlyChart from "../components/PlotlyChart";
 import StatementImportPanel from "../components/StatementImportPanel";
@@ -6,9 +6,19 @@ import CapitalGainsImportPanel from "../components/CapitalGainsImportPanel";
 import { useAuth } from "../state/AuthContext";
 import { useFilters } from "../state/FiltersContext";
 import { useCas } from "../state/CasContext";
-import { enrichHoldingsWithCatalog } from "../lib/cdslParser";
+import { enrichHoldingsWithCatalog, keepHoldingsWithInvestment } from "../lib/cdslParser";
 import { parseStatementPdf } from "../lib/statementParser";
 import { parseCgsExcel } from "../lib/cgsParser";
+import {
+  exitPlanForHolding,
+  findNavSeries,
+  fundAlertTone,
+  isCashLikeCategory,
+  isWeakRiskReward,
+  pickSwitchTargets,
+  rankExitPriority,
+  scoreFund,
+} from "../lib/fundScore";
 
 const AMC_GREYS_LIGHT = [
   "#27272a",
@@ -77,6 +87,21 @@ function pct(val, digits = 1) {
   return `${val > 0 ? "+" : ""}${val.toFixed(digits)}%`;
 }
 
+function holdingCagr(fund) {
+  if (typeof fund?.cagr?.[4] === "number" && Number.isFinite(fund.cagr[4])) {
+    return { cagr: fund.cagr[4], cagr3Y: fund.cagr[4], cagrHorizon: "3Y" };
+  }
+  if (typeof fund?.cagr?.[3] === "number" && Number.isFinite(fund.cagr[3])) {
+    return { cagr: fund.cagr[3], cagr3Y: null, cagrHorizon: "1Y" };
+  }
+  return { cagr: null, cagr3Y: null, cagrHorizon: null };
+}
+
+function cagrLabel(row) {
+  if (row?.cagr == null || !Number.isFinite(row.cagr)) return "CAGR —";
+  return `${row.cagrHorizon || "3Y"} CAGR ${pct(row.cagr)}`;
+}
+
 function verdictFor(returnPct) {
   if (returnPct >= 25) return { key: "star", label: "Top performer" };
   if (returnPct >= 10) return { key: "good", label: "Doing well" };
@@ -140,6 +165,34 @@ function monthlyNeeded(current, target, months, annualReturnPct) {
   return (target - futureCurrent) / ((growthFactor - 1) / r);
 }
 
+/**
+ * Corpus after N months of monthly contributions at annualReturnPct.
+ */
+function projectValue(current, monthlySip, months, annualReturnPct) {
+  const r = annualReturnPct / 100 / 12;
+  let bal = current;
+  const steps = Math.max(0, months);
+  for (let m = 1; m <= steps; m++) {
+    bal = bal * (1 + r) + monthlySip;
+  }
+  return bal;
+}
+
+function growAmount(amount, months, annualReturnPct) {
+  const principal = Number(amount) || 0;
+  const steps = Math.max(0, months);
+  if (!principal || steps === 0) return principal;
+  const r = annualReturnPct / 100 / 12;
+  return principal * Math.pow(1 + r, steps);
+}
+
+function formatDuration(months) {
+  if (months <= 12) return `${months} mo`;
+  const yrs = Math.floor(months / 12);
+  const rem = months % 12;
+  return rem > 0 ? `${yrs} yr ${rem} mo` : `${yrs} yr`;
+}
+
 function chartUnavailableHint(casData, chartName) {
   const source = casData?.meta?.source;
   const statementType = casData?.meta?.statementType;
@@ -163,13 +216,116 @@ function ChartUnavailable({ hint, height = 290 }) {
   );
 }
 
-function formatDuration(months) {
-  if (months === null) return "—";
-  if (months === 0) return "Reached";
-  if (months < 12) return `${months} mo`;
-  const yrs = Math.floor(months / 12);
+function MonthlyAmountInput({ value, onChange, label, suffix = "/ mo", max = 10000000 }) {
+  const [draft, setDraft] = useState(String(Math.round(value)));
+
+  useEffect(() => {
+    setDraft(String(Math.round(value)));
+  }, [value]);
+
+  const apply = (raw) => {
+    setDraft(raw);
+    const digits = raw.replace(/[^\d]/g, "");
+    if (digits === "") return;
+    onChange(Math.min(max, Number(digits)));
+  };
+
+  return (
+    <label className="ci-amount-edit">
+      <span>₹</span>
+      <input
+        type="text"
+        inputMode="numeric"
+        aria-label={label}
+        value={draft}
+        size={Math.max(5, draft.length)}
+        onChange={(e) => apply(e.target.value)}
+        onBlur={() => setDraft(String(Math.round(value)))}
+      />
+      {suffix ? <span>{suffix}</span> : null}
+    </label>
+  );
+}
+
+function UnitInput({ value, onChange, min, max, label }) {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const apply = (raw) => {
+    const digits = raw.replace(/[^\d]/g, "");
+    if (digits === "") {
+      setDraft("");
+      return;
+    }
+    const next = Math.min(max, Math.max(min, Number(digits)));
+    setDraft(String(next));
+    onChange(next);
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      aria-label={label}
+      className="ci-month-edit"
+      value={draft}
+      size={Math.max(2, draft.length)}
+      onChange={(e) => apply(e.target.value)}
+      onBlur={() => setDraft(String(value))}
+    />
+  );
+}
+
+function DurationInput({ months, onChange }) {
+  const showYears = months > 12;
+  const years = Math.floor(months / 12);
   const rem = months % 12;
-  return rem > 0 ? `${yrs}y ${rem}m` : `${yrs} yr${yrs > 1 ? "s" : ""}`;
+
+  const setTotal = (next) => {
+    onChange(Math.min(120, Math.max(1, next)));
+  };
+
+  if (!showYears) {
+    return (
+      <>
+        <UnitInput
+          key="months"
+          value={months}
+          min={1}
+          max={120}
+          label="Months at current monthly investment pace"
+          onChange={setTotal}
+        />
+        mo
+      </>
+    );
+  }
+
+  return (
+    <>
+      <UnitInput
+        key="years"
+        value={years}
+        min={0}
+        max={10}
+        label="Years at current monthly investment pace"
+        onChange={(nextYears) => setTotal(nextYears * 12 + rem)}
+      />
+      yr
+      <UnitInput
+        key="remainder"
+        value={rem}
+        min={0}
+        max={11}
+        label="Extra months at current monthly investment pace"
+        onChange={(nextRem) => setTotal(years * 12 + nextRem)}
+      />
+      mo
+    </>
+  );
 }
 
 function exportCsv(rows, asOn) {
@@ -184,6 +340,7 @@ function exportCsv(rows, asOn) {
     "Current Value",
     "Profit/Loss",
     "Return %",
+    "CAGR",
     "Value of Rs 100",
     "Status",
   ];
@@ -205,6 +362,7 @@ function exportCsv(rows, asOn) {
         r.value.toFixed(2),
         r.gain.toFixed(2),
         r.returnPct.toFixed(2),
+        r.cagr != null && Number.isFinite(r.cagr) ? r.cagr.toFixed(2) : "",
         r.per100.toFixed(0),
         r.verdict.label,
       ]
@@ -231,7 +389,7 @@ export default function CasInsightsPage() {
     signInAndSaveGuestSession,
     saving,
   } = useAuth();
-  const { funds, investedSet, toggleInvested, setSelectedFund, theme } = useFilters();
+  const { funds, investedSet, toggleInvested, setSelectedFund, theme, rankHistory } = useFilters();
   const {
     casData,
     setCasData,
@@ -257,13 +415,15 @@ export default function CasInsightsPage() {
   const [passwordError, setPasswordError] = useState("");
   const [sortBy, setSortBy] = useState("best"); // best | worst | biggest
   const [allocBy, setAllocBy] = useState("category"); // category | amc
-  const [rankMetric, setRankMetric] = useState("returnPct"); // returnPct | gain | xirr3Y
+  const [rankMetric, setRankMetric] = useState("returnPct"); // returnPct | gain | xirr3Y | cagr3Y
   const [showTx, setShowTx] = useState(false);
   const [showCgsSchemes, setShowCgsSchemes] = useState(false);
   const [ltcgLimit, setLtcgLimit] = useState(125000); // 125000 (statutory) | 150000 (user target)
   const [selectedGoalOffset, setSelectedGoalOffset] = useState(0); // 0 = next milestone, 1 = milestone after
   const [expectedReturn, setExpectedReturn] = useState(12);
-  const [customMonthly, setCustomMonthly] = useState(null);
+  const [customMonths, setCustomMonths] = useState(null);
+  const [customPace, setCustomPace] = useState(null);
+  const [lumpsum, setLumpsum] = useState(0);
 
   const dark = theme === "dark";
   const lineColor = dark ? "#d4d4d8" : "#27272a";
@@ -299,7 +459,9 @@ export default function CasInsightsPage() {
       }
       setPendingBuffer(null);
       setPdfPassword("");
-      setCustomMonthly(null);
+      setCustomMonths(null);
+      setCustomPace(null);
+      setLumpsum(0);
       setLastSyncResult(null);
     } catch (err) {
       if (err?.name === "PasswordException") {
@@ -361,7 +523,7 @@ export default function CasInsightsPage() {
 
   const fundRows = useMemo(() => {
     const map = new Map();
-    for (const h of enriched) {
+    for (const h of keepHoldingsWithInvestment(enriched)) {
       if (!h.isActive) continue;
       const name = h.matchedName || h.schemeName;
       const r = map.get(name) || {
@@ -373,6 +535,7 @@ export default function CasInsightsPage() {
         invested: 0,
         value: 0,
         xirr3Y: h.xirr3Y,
+        ...holdingCagr(h.matchedFund),
         matchedFund: h.matchedFund,
         matchedName: h.matchedName,
       };
@@ -416,7 +579,7 @@ export default function CasInsightsPage() {
     const winners = fundRows.filter((r) => r.gain >= 0);
     const losers = fundRows.filter((r) => r.gain < 0);
 
-    // Top 5 & Bottom 5 ranked by selected metric (Return %, 1Y XIRR, or 3Y XIRR)
+    // Top 5 & Bottom 5 ranked by selected metric (Return %, Profit, 3Y XIRR, or 3Y CAGR)
     const rankable = fundRows.filter(
       (r) => typeof r[rankMetric] === "number" && Number.isFinite(r[rankMetric])
     );
@@ -439,6 +602,70 @@ export default function CasInsightsPage() {
   }, [fundRows, rankMetric]);
 
   const hasCostBasis = Boolean(story && story.invested > 0);
+
+  const scoredHoldings = useMemo(() => {
+    const navSeries = rankHistory?.navSeries || {};
+    return fundRows.map((row) => {
+      const navPoints = findNavSeries(navSeries, row.matchedName || row.name);
+      const score = scoreFund(row.matchedFund, navPoints);
+      const alert = fundAlertTone({
+        fund: row.matchedFund,
+        navPoints,
+        lossValue: row.gain,
+      });
+      return { ...row, score, alert, weakRatio: isWeakRiskReward(row.matchedFund, navPoints) };
+    });
+  }, [fundRows, rankHistory]);
+
+  const holdingAlert = useMemo(() => {
+    const map = new Map();
+    for (const row of scoredHoldings) {
+      map.set(row.name, row.alert);
+      if (row.matchedName) map.set(row.matchedName, row.alert);
+    }
+    return map;
+  }, [scoredHoldings]);
+
+  const lossPlans = useMemo(() => {
+    if (!hasCostBasis) return [];
+    return scoredHoldings
+      .filter((row) => row.gain < 0)
+      .map((row) => ({
+        ...row,
+        ...exitPlanForHolding(
+          row,
+          row.score,
+          pickSwitchTargets(row, scoredHoldings, funds, rankHistory?.navSeries)
+        ),
+      }))
+      .sort(rankExitPriority);
+  }, [funds, hasCostBasis, rankHistory, scoredHoldings]);
+
+  const sipCandidates = useMemo(() => {
+    const exitNames = new Set(
+      lossPlans.filter((row) => row.action === "Exit candidate").map((row) => row.name)
+    );
+    return scoredHoldings
+      .filter(
+        (row) =>
+          row.score &&
+          row.score.xirr3Y != null &&
+          row.score.xirr3Y > 0 &&
+          !isCashLikeCategory(row.category) &&
+          !exitNames.has(row.name)
+      )
+      .sort((a, b) => b.score.ratio - a.score.ratio)
+      .slice(0, 5);
+  }, [lossPlans, scoredHoldings]);
+
+  const exitCash = useMemo(() => {
+    const rows = lossPlans.filter((row) => row.action === "Exit candidate");
+    return {
+      count: rows.length,
+      value: rows.reduce((sum, row) => sum + (row.value || 0), 0),
+      loss: rows.reduce((sum, row) => sum + (row.gain || 0), 0),
+    };
+  }, [lossPlans]);
 
   const recentTxs = useMemo(() => recentStatementTransactions(casData), [casData]);
 
@@ -535,12 +762,16 @@ export default function CasInsightsPage() {
         : cashflow.totalInvested1M > 0
         ? Math.round(cashflow.totalInvested1M / 1000) * 1000
         : 50000;
-    const monthlyPace = customMonthly !== null ? customMonthly : defaultMonthly;
-
+    const monthlyPace = customPace !== null ? customPace : defaultMonthly;
     const etaMonths = monthsToTarget(current, target, monthlyPace, expectedReturn);
-    const needed6M = monthlyNeeded(current, target, 6, expectedReturn);
-    const needed12M = monthlyNeeded(current, target, 12, expectedReturn);
-    const needed24M = monthlyNeeded(current, target, 24, expectedReturn);
+    const defaultMonths =
+      etaMonths === null ? 24 : etaMonths === 0 ? 1 : Math.min(120, Math.max(1, etaMonths));
+    const horizonMonths = customMonths !== null ? customMonths : defaultMonths;
+    const projectedValue = projectValue(current, monthlyPace, horizonMonths, expectedReturn);
+    const lumpsumValue = growAmount(lumpsum, horizonMonths, expectedReturn);
+    const combinedValue = projectedValue + lumpsumValue;
+    const needed6M = monthlyNeeded(current + lumpsum, target, 6, expectedReturn);
+    const needed12M = monthlyNeeded(current + lumpsum, target, 12, expectedReturn);
 
     return {
       options,
@@ -549,12 +780,16 @@ export default function CasInsightsPage() {
       progressPct,
       defaultMonthly,
       monthlyPace,
+      lumpsum,
       etaMonths,
+      horizonMonths,
+      projectedValue,
+      lumpsumValue,
+      combinedValue,
       needed6M,
       needed12M,
-      needed24M,
     };
-  }, [story, cashflow, selectedGoalOffset, customMonthly, expectedReturn]);
+  }, [story, cashflow, selectedGoalOffset, customMonths, customPace, lumpsum, expectedReturn]);
 
   const trend = useMemo(() => {
     const arr = casData?.monthlyValuation || [];
@@ -969,7 +1204,12 @@ export default function CasInsightsPage() {
                         <button
                           key={m}
                           className={selectedGoalOffset === idx ? "is-on" : ""}
-                          onClick={() => setSelectedGoalOffset(idx)}
+                          onClick={() => {
+                            setSelectedGoalOffset(idx);
+                            setCustomMonths(null);
+                            setCustomPace(null);
+                            setLumpsum(0);
+                          }}
                         >
                           Target {milestoneLabel(m)}
                         </button>
@@ -990,48 +1230,69 @@ export default function CasInsightsPage() {
                 <div className="ci-milestone-grid">
                   <div className="ci-milestone-box">
                     <span className="ci-label">At your monthly investment pace</span>
-                    <div className="ci-big-sm">
-                      {formatDuration(milestonePlan.etaMonths)}
-                    </div>
+                    <MonthlyAmountInput
+                      value={milestonePlan.monthlyPace}
+                      onChange={setCustomPace}
+                      label="Monthly investment pace"
+                    />
                     <div className="ci-pace-controls">
-                      <label className="ci-muted ci-small">
-                        Monthly:{" "}
-                        <strong style={{ color: "var(--text)" }}>
-                          {inr(milestonePlan.monthlyPace)}
-                        </strong>
+                      <label className="ci-muted ci-small ci-month-line">
+                        After
+                        <DurationInput
+                          months={milestonePlan.horizonMonths}
+                          onChange={setCustomMonths}
+                        />
+                        : {inr(milestonePlan.projectedValue)}
+                        {milestonePlan.projectedValue >= milestonePlan.target
+                          ? " · reaches target"
+                          : ` · ${inr(milestonePlan.target - milestonePlan.projectedValue)} short`}
                       </label>
                       <input
                         type="range"
-                        min={10000}
-                        max={300000}
-                        step={5000}
-                        value={Math.min(300000, Math.max(10000, milestonePlan.monthlyPace))}
-                        onChange={(e) => setCustomMonthly(Number(e.target.value))}
+                        min={1}
+                        max={120}
+                        step={1}
+                        value={milestonePlan.horizonMonths}
+                        onChange={(e) => setCustomMonths(Number(e.target.value))}
                         className="ci-slider"
+                        aria-label="Horizon at current monthly investment pace"
                       />
                     </div>
                   </div>
 
                   <div className="ci-milestone-box">
-                    <span className="ci-label">To reach in 6 months</span>
-                    <div className="ci-big-sm">
-                      {milestonePlan.needed6M > 0 ? `${inr(milestonePlan.needed6M)} / mo` : "No extra needed"}
-                    </div>
-                    <span className="ci-muted ci-small">
-                      Assuming {expectedReturn}% annual growth
+                    <span className="ci-label">Lumpsum</span>
+                    <MonthlyAmountInput
+                      value={milestonePlan.lumpsum}
+                      onChange={setLumpsum}
+                      label="Lumpsum amount"
+                      suffix=""
+                      max={100000000}
+                    />
+                    <span className="ci-muted ci-small ci-lumpsum-math">
+                      After {formatDuration(milestonePlan.horizonMonths)}: {inr(milestonePlan.projectedValue)} + {inr(milestonePlan.lumpsumValue)} = {inr(milestonePlan.combinedValue)}
+                      {milestonePlan.combinedValue >= milestonePlan.target
+                        ? " · reaches target"
+                        : ` · ${inr(milestonePlan.target - milestonePlan.combinedValue)} short`}
                     </span>
                   </div>
 
                   <div className="ci-milestone-box">
-                    <span className="ci-label">To reach in 12 months</span>
-                    <div className="ci-big-sm">
-                      {milestonePlan.needed12M > 0 ? `${inr(milestonePlan.needed12M)} / mo` : "No extra needed"}
+                    <span className="ci-label">To reach in 6 / 12 months</span>
+                    <div className="ci-horizon-kpis">
+                      <div className="ci-horizon-row">
+                        <span className="ci-muted ci-small">6 months</span>
+                        <strong>
+                          {milestonePlan.needed6M > 0 ? `${inr(milestonePlan.needed6M)} / mo` : "No extra needed"}
+                        </strong>
+                      </div>
+                      <div className="ci-horizon-row">
+                        <span className="ci-muted ci-small">12 months</span>
+                        <strong>
+                          {milestonePlan.needed12M > 0 ? `${inr(milestonePlan.needed12M)} / mo` : "No extra needed"}
+                        </strong>
+                      </div>
                     </div>
-                    <span className="ci-muted ci-small">
-                      {milestonePlan.needed12M > milestonePlan.monthlyPace
-                        ? `+${inr(milestonePlan.needed12M - milestonePlan.monthlyPace)}/mo over current pace`
-                        : "Within your current pace"}
-                    </span>
                   </div>
 
                   <div className="ci-milestone-box">
@@ -1041,7 +1302,12 @@ export default function CasInsightsPage() {
                         <button
                           key={r}
                           className={expectedReturn === r ? "is-on" : ""}
-                          onClick={() => setExpectedReturn(r)}
+                          onClick={() => {
+                            setExpectedReturn(r);
+                            setCustomMonths(null);
+                            setCustomPace(null);
+                            setLumpsum(0);
+                          }}
                         >
                           {r}%
                         </button>
@@ -1215,7 +1481,7 @@ export default function CasInsightsPage() {
               />
             )}
 
-            {/* Best & Worst Performers (Top 5 / Bottom 5 with Return %, Profit, and 3Y XIRR toggle) */}
+            {/* Best & Worst Performers (Top 5 / Bottom 5 with Return %, Profit, 3Y XIRR, and 3Y CAGR) */}
             {hasCostBasis && (
             <section className="ci-split">
               <div className="ci-card">
@@ -1226,6 +1492,7 @@ export default function CasInsightsPage() {
                       ["returnPct", "Return %"],
                       ["gain", "Profit (₹)"],
                       ["xirr3Y", "3Y XIRR"],
+                      ["cagr3Y", "3Y CAGR"],
                     ].map(([k, l]) => (
                       <button
                         key={k}
@@ -1247,11 +1514,11 @@ export default function CasInsightsPage() {
                     >
                       <span className="ci-rank-idx">0{i + 1}</span>
                       <div className="ci-rank-body">
-                        <div className="ci-rank-name">{r.name}</div>
+                        <div className={`ci-rank-name ${holdingAlert.get(r.name) ? "neg" : ""}`}>{r.name}</div>
                         <div className="ci-rank-sub">
                           {rankMetric === "returnPct"
-                            ? `₹100 → ₹${r.per100.toFixed(0)} · earned ${inr(r.gain)}`
-                            : `${pct(r.returnPct)} return · value ${inr(r.value)}`}
+                            ? `${cagrLabel(r)} · ₹100 → ₹${r.per100.toFixed(0)} · earned ${inr(r.gain)}`
+                            : `${cagrLabel(r)} · ${pct(r.returnPct)} return · value ${inr(r.value)}`}
                         </div>
                       </div>
                       <span className={`${val >= 0 ? "ci-pos" : "ci-neg"} ci-strong`}>
@@ -1270,6 +1537,7 @@ export default function CasInsightsPage() {
                       ["returnPct", "Return %"],
                       ["gain", "Profit (₹)"],
                       ["xirr3Y", "3Y XIRR"],
+                      ["cagr3Y", "3Y CAGR"],
                     ].map(([k, l]) => (
                       <button
                         key={k}
@@ -1291,13 +1559,13 @@ export default function CasInsightsPage() {
                     >
                       <span className="ci-rank-idx">0{i + 1}</span>
                       <div className="ci-rank-body">
-                        <div className="ci-rank-name">{r.name}</div>
+                        <div className={`ci-rank-name ${holdingAlert.get(r.name) ? "neg" : ""}`}>{r.name}</div>
                         <div className="ci-rank-sub">
                           {rankMetric === "returnPct"
-                            ? `₹100 → ₹${r.per100.toFixed(0)} · ${
+                            ? `${cagrLabel(r)} · ₹100 → ₹${r.per100.toFixed(0)} · ${
                                 r.gain < 0 ? `down ${inr(Math.abs(r.gain))}` : `earned ${inr(r.gain)}`
                               }`
-                            : `${pct(r.returnPct)} return · value ${inr(r.value)}`}
+                            : `${cagrLabel(r)} · ${pct(r.returnPct)} return · value ${inr(r.value)}`}
                         </div>
                       </div>
                       <span className={`${val < 0 ? "ci-neg" : "ci-muted"} ci-strong`}>
@@ -1310,8 +1578,141 @@ export default function CasInsightsPage() {
             </section>
             )}
 
+            {hasCostBasis && (
+            <section className="ci-split ci-split-match">
+              <div className="ci-card">
+                <div className="ci-card-head">
+                  <div>
+                    <h3>Best SIP candidates</h3>
+                    <span className="ci-muted ci-small">
+                      Among funds you already hold, ranked by 3Y SIP XIRR versus risk
+                    </span>
+                  </div>
+                </div>
+                {sipCandidates.length === 0 ? (
+                  <div className="ci-muted ci-small">
+                    Not enough catalog history to rank the current holdings.
+                  </div>
+                ) : (
+                  sipCandidates.map((row, i) => (
+                    <div
+                      key={row.name}
+                      className="ci-rank-row"
+                      onClick={() => row.matchedFund && setSelectedFund(row.matchedFund)}
+                    >
+                      <span className="ci-rank-idx">0{i + 1}</span>
+                      <div className="ci-rank-body">
+                        <div className={`ci-rank-name ${row.alert ? "neg" : ""}`}>{row.name}</div>
+                        <div className="ci-rank-sub ci-scroll-x">
+                          3Y SIP XIRR {pct(row.score.xirr3Y)} · risk {row.score.risk.toFixed(1)}
+                          {row.score.maxDrawdown != null ? ` · max drop ${row.score.maxDrawdown.toFixed(1)}%` : ""}
+                          {row.gain < 0 ? " · currently in loss" : ""}
+                          {row.category === "ELSS" ? " · new units lock for 3 years" : ""}
+                        </div>
+                      </div>
+                      <span className={`ci-strong ${row.alert || row.weakRatio ? "ci-neg" : ""}`}>
+                        {row.score.ratio.toFixed(2)}
+                      </span>
+                    </div>
+                  ))
+                )}
+                <div className="ci-muted ci-small" style={{ marginTop: 10 }}>
+                  Score = 3Y SIP XIRR ÷ estimated risk. Higher is better risk-to-reward.
+                  Trailing SIP XIRR for now; rolling SIP stats need longer NAV history.
+                  Historical ranking only, not a buy instruction. Talk to a financial expert before acting.
+                </div>
+              </div>
+
+              <div className="ci-card ci-card-match">
+                <div className="ci-card-fill">
+                  <div className="ci-card-head">
+                    <div>
+                      <h3>Loss-making holdings</h3>
+                      <span className="ci-muted ci-small">
+                        {lossPlans.length === 0
+                          ? "No current holding is below its invested amount"
+                          : `${lossPlans.length} fund${lossPlans.length === 1 ? "" : "s"} currently below cost`}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="ci-card-scroll">
+                    {lossPlans.length > 0 && (
+                      <div className="ci-loss-rules">
+                        First check funds you already hold, ranked by lumpsum risk-to-reward and concentration. Only if none is a better home, consider a new fund in the same segment.
+                        Exit if that option is clearly better on risk-to-reward or 1.5+ pts ahead on 3Y lumpsum CAGR, or would recover the loss 1+ year faster, plus a weak 1Y return or drop worse than 8%.
+                        Hold if this fund is already competitive. Watch if recovery is still plausible. ELSS: check the 3-year lock-in.
+                      </div>
+                    )}
+                    {lossPlans.length === 0 ? (
+                      <div className="ci-muted ci-small">Nothing to exit on current profit/loss.</div>
+                    ) : (
+                      lossPlans.map((row) => (
+                        <div
+                          key={row.name}
+                          className="ci-rank-row ci-loss-row"
+                          onClick={() => row.matchedFund && setSelectedFund(row.matchedFund)}
+                        >
+                          <div className="ci-rank-body">
+                            <div className={`ci-rank-name ${row.alert ? "neg" : ""}`}>
+                              {row.name}
+                              <span className="ci-tag">{row.action}</span>
+                            </div>
+                            <div className="ci-rank-sub ci-scroll-x">
+                              {inr(row.invested)} → {inr(row.value)}
+                              {row.facts?.recoveryPct > 0 ? ` · need ${pct(row.facts.recoveryPct).replace("+", "")} to recover` : ""}
+                              {" · "}
+                              {row.facts?.cagrHorizon || "3Y"} CAGR {pct(row.facts?.cagr)}
+                              {row.facts?.currentRatio != null ? (
+                                <>
+                                  {" · "}
+                                  <span className={row.facts.currentRatio < 0.5 ? "ci-neg" : ""}>
+                                    R/R {row.facts.currentRatio.toFixed(2)}
+                                  </span>
+                                </>
+                              ) : (
+                                ""
+                              )}
+                              {row.facts?.switchHeld
+                                ? ` vs ${row.facts.switchHeld.name} held R/R ${row.facts.switchHeld.ratio?.toFixed(2) ?? "—"}`
+                                : ""}
+                              {row.facts?.switchSegment &&
+                              row.facts.switchSegment.name !== row.facts.switchHeld?.name
+                                ? ` · ${row.facts.switchSegment.name} same segment R/R ${row.facts.switchSegment.ratio?.toFixed(2) ?? "—"}`
+                                : ""}
+                              {row.facts?.yearsSelf != null ? ` · ~${row.facts.yearsSelf.toFixed(1)}y` : ""}
+                            </div>
+                            <div className="ci-rank-sub ci-scroll-x">{row.summary}</div>
+                            {row.facts?.concentrationSkip && (
+                              <div className="ci-rank-sub ci-scroll-x">
+                                Skipped {row.facts.concentrationSkip.name}: {row.facts.concentrationSkip.note}.
+                              </div>
+                            )}
+                          </div>
+                          <span className="ci-neg ci-strong">
+                            {inr(row.gain)} · {pct(row.returnPct)}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  {exitCash.count > 0 && sipCandidates[0] && (
+                    <div className="ci-muted ci-small ci-loss-foot">
+                      {exitCash.count} exit candidate{exitCash.count === 1 ? "" : "s"} could free{" "}
+                      {inr(exitCash.value)} and lock in {inr(Math.abs(exitCash.loss))}. Check exit load and tax first, and talk to a financial expert before acting.
+                    </div>
+                  )}
+                  {lossPlans.length > 0 && exitCash.count === 0 && (
+                    <div className="ci-muted ci-small ci-loss-foot">
+                      No current loss qualifies as an exit. Check lock-in, exit load, and tax before selling, and talk to a financial expert before acting.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+            )}
+
             {/* 12M Growth & Category Split (original side-by-side) */}
-            <section className="ci-split">
+            <section className="ci-split ci-split-match">
                 <div className="ci-card">
                   <div className="ci-card-head">
                     <div>
@@ -1380,45 +1781,49 @@ export default function CasInsightsPage() {
                   )}
                 </div>
 
-              <div className="ci-card">
-                <div className="ci-card-head" style={{ alignItems: "center" }}>
-                  <h3>Where your money is</h3>
-                  <div className="ci-seg">
-                    <button
-                      className={allocBy === "category" ? "is-on" : ""}
-                      onClick={() => setAllocBy("category")}
-                    >
-                      Category
-                    </button>
-                    <button
-                      className={allocBy === "amc" ? "is-on" : ""}
-                      onClick={() => setAllocBy("amc")}
-                    >
-                      AMC
-                    </button>
-                  </div>
-                </div>
-                <div className="ci-alloc">
-                  {whereMoney.map((c) => (
-                    <div key={c.label} className="ci-alloc-row">
-                      <div className="ci-alloc-top">
-                        <span>{c.label}</span>
-                        <span>
-                          <strong>{c.share.toFixed(1)}%</strong>{" "}
-                          <span className="ci-muted">· {inr(c.value)}</span>
-                        </span>
-                      </div>
-                      <div className="ci-bar">
-                        <div className="ci-bar-fill ci-bg-mono" style={{ width: `${c.share}%` }} />
-                      </div>
+              <div className="ci-card ci-card-match">
+                <div className="ci-card-fill">
+                  <div className="ci-card-head" style={{ alignItems: "center" }}>
+                    <h3>Where your money is</h3>
+                    <div className="ci-seg">
+                      <button
+                        className={allocBy === "category" ? "is-on" : ""}
+                        onClick={() => setAllocBy("category")}
+                      >
+                        Category
+                      </button>
+                      <button
+                        className={allocBy === "amc" ? "is-on" : ""}
+                        onClick={() => setAllocBy("amc")}
+                      >
+                        AMC
+                      </button>
                     </div>
-                  ))}
+                  </div>
+                  <div className="ci-card-scroll">
+                    <div className="ci-alloc">
+                      {whereMoney.map((c) => (
+                        <div key={c.label} className="ci-alloc-row">
+                          <div className="ci-alloc-top">
+                            <span>{c.label}</span>
+                            <span>
+                              <strong>{c.share.toFixed(1)}%</strong>{" "}
+                              <span className="ci-muted">· {inr(c.value)}</span>
+                            </span>
+                          </div>
+                          <div className="ci-bar">
+                            <div className="ci-bar-fill ci-bg-mono" style={{ width: `${c.share}%` }} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             </section>
 
             {/* Separate 12M Stacked Bar (Left) + Existing Monthly SIPs by Fund (Right) */}
-            <section className="ci-split">
+            <section className="ci-split ci-split-match">
                 <div className="ci-card">
                   <div className="ci-card-head">
                     <div>
@@ -1492,58 +1897,65 @@ export default function CasInsightsPage() {
                   )}
                 </div>
 
-                <div className="ci-card">
-                  <div className="ci-card-head">
-                    <div>
-                      <h3>Existing monthly SIPs by fund</h3>
-                      <span className="ci-muted ci-small">
-                        {monthlySips.rows.length} active SIP fund{monthlySips.rows.length === 1 ? "" : "s"} in this statement
+                <div className="ci-card ci-card-match">
+                  <div className="ci-card-fill">
+                    <div className="ci-card-head">
+                      <div>
+                        <h3>Existing monthly SIPs by fund</h3>
+                        <span className="ci-muted ci-small">
+                          {monthlySips.rows.length} active SIP fund{monthlySips.rows.length === 1 ? "" : "s"} in this statement
+                        </span>
+                      </div>
+                      <span className="ci-strong" style={{ fontSize: 13.5 }}>
+                        {inr(monthlySips.total)} / mo
                       </span>
                     </div>
-                    <span className="ci-strong" style={{ fontSize: 13.5 }}>
-                      {inr(monthlySips.total)} / mo
-                    </span>
-                  </div>
 
-                  {monthlySips.rows.length === 0 ? (
-                    <p className="ci-muted ci-small" style={{ margin: "12px 0 0" }}>
-                      {casData.meta?.statementType === "summary"
-                        ? "Summary CAS does not include SIP transactions. Upload a Detailed CAS to see monthly SIPs."
-                        : "No SIP transactions found in this statement period."}
-                    </p>
-                  ) : (
-                    <div className="ci-alloc" style={{ marginTop: 4 }}>
-                      {monthlySips.rows.map((s) => (
-                        <div
-                          key={s.name}
-                          className="ci-alloc-row"
-                          style={{ cursor: s.matchedFund ? "pointer" : "default" }}
-                          onClick={() => s.matchedFund && setSelectedFund(s.matchedFund)}
-                        >
-                          <div className="ci-alloc-top">
-                            <span className="ci-ellipsis" style={{ fontWeight: 500, maxWidth: "66%" }}>
-                              {s.name}
-                            </span>
-                            <span>
-                              <strong>{inr(s.amount)}</strong>{" "}
-                              <span className="ci-muted">({s.share.toFixed(0)}%)</span>
-                            </span>
-                          </div>
-                          <div className="ci-bar">
-                            <div className="ci-bar-fill ci-bg-mono" style={{ width: `${s.share}%` }} />
-                          </div>
-                          <div className="ci-muted ci-small" style={{ marginTop: 3 }}>
-                            {s.amc}
-                            {s.category ? ` · ${s.category}` : ""} · {s.count} SIP
-                            {s.count > 1 ? "s" : ""}
-                            {s.days.length > 0
-                              ? ` (day ${s.days.join(", ")})`
-                              : ""}
-                          </div>
+                    <div className="ci-card-scroll">
+                      {monthlySips.rows.length === 0 ? (
+                        <p className="ci-muted ci-small" style={{ margin: "12px 0 0" }}>
+                          {casData.meta?.statementType === "summary"
+                            ? "Summary CAS does not include SIP transactions. Upload a Detailed CAS to see monthly SIPs."
+                            : "No SIP transactions found in this statement period."}
+                        </p>
+                      ) : (
+                        <div className="ci-alloc" style={{ marginTop: 4 }}>
+                          {monthlySips.rows.map((s) => (
+                            <div
+                              key={s.name}
+                              className="ci-alloc-row"
+                              style={{ cursor: s.matchedFund ? "pointer" : "default" }}
+                              onClick={() => s.matchedFund && setSelectedFund(s.matchedFund)}
+                            >
+                              <div className="ci-alloc-top">
+                                <span
+                                  className={`ci-ellipsis ${holdingAlert.get(s.name) || holdingAlert.get(s.matchedName) ? "neg" : ""}`}
+                                  style={{ fontWeight: 500, maxWidth: "66%" }}
+                                >
+                                  {s.name}
+                                </span>
+                                <span>
+                                  <strong>{inr(s.amount)}</strong>{" "}
+                                  <span className="ci-muted">({s.share.toFixed(0)}%)</span>
+                                </span>
+                              </div>
+                              <div className="ci-bar">
+                                <div className="ci-bar-fill ci-bg-mono" style={{ width: `${s.share}%` }} />
+                              </div>
+                              <div className="ci-muted ci-small" style={{ marginTop: 3 }}>
+                                {s.amc}
+                                {s.category ? ` · ${s.category}` : ""} · {s.count} SIP
+                                {s.count > 1 ? "s" : ""}
+                                {s.days.length > 0
+                                  ? ` (day ${s.days.join(", ")})`
+                                  : ""}
+                              </div>
+                            </div>
+                          ))}
                         </div>
-                      ))}
+                      )}
                     </div>
-                  )}
+                  </div>
                 </div>
             </section>
 
@@ -1569,12 +1981,13 @@ export default function CasInsightsPage() {
                 </div>
               </div>
 
+              <div className="ci-scroll-x">
               <div className="ci-report">
                 <div className="ci-report-head">
                   <span>Fund</span>
                   <span>Current / Invested</span>
                   <span>Profit / Loss</span>
-                  <span className="ci-hide-sm">₹100 is now / Avg NAV</span>
+                  <span>₹100 is now / Avg NAV</span>
                 </div>
                 {sortedRows.map((r) => {
                   const w = (Math.abs(r.returnPct) / story.maxAbsReturn) * 100;
@@ -1586,12 +1999,12 @@ export default function CasInsightsPage() {
                       onClick={() => r.matchedFund && setSelectedFund(r.matchedFund)}
                     >
                       <div className="ci-report-fund">
-                        <div className="ci-report-name">
+                        <div className={`ci-report-name ${holdingAlert.get(r.name) ? "neg" : ""}`}>
                           {r.name}
                           {hasCostBasis && <span className="ci-tag">{r.verdict.label}</span>}
                         </div>
                         <div className="ci-muted ci-small">
-                          {r.category} · {r.share.toFixed(1)}% share
+                          {r.category} · {cagrLabel(r)} · {r.share.toFixed(1)}% share
                           {r.matchedName && (
                             <>
                               {" · "}
@@ -1638,7 +2051,7 @@ export default function CasInsightsPage() {
                         )}
                       </div>
 
-                      <div className="ci-report-fd ci-hide-sm">
+                      <div className="ci-report-fd">
                         <span className={`ci-small ci-strong ${hasCostBasis && r.gain >= 0 ? "ci-pos" : hasCostBasis ? "ci-neg" : "ci-muted"}`}>
                           {hasCostBasis ? `₹${r.per100.toFixed(0)}` : "—"}
                         </span>
@@ -1651,6 +2064,7 @@ export default function CasInsightsPage() {
                     </div>
                   );
                 })}
+              </div>
               </div>
             </section>
 

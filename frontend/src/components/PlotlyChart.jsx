@@ -6,17 +6,24 @@ import { useFilters } from "../state/FiltersContext";
  * Reusable Plotly lifecycle wrapper (Blueprint Chapter 8).
  * Handles responsive resizing, theme-aware defaults, updates, and clean unmount.
  */
-export default function PlotlyChart({ data, layout = {}, config = {}, style = {} }) {
+export default function PlotlyChart({ data, layout = {}, config = {}, style = {}, onPointClick }) {
   const containerRef = useRef(null);
+  const clickRef = useRef(onPointClick);
   const { theme } = useFilters();
+  clickRef.current = onPointClick;
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     const isDark = theme === "dark";
-    const textColor = isDark ? "#e2e8f0" : "#1e293b";
-    const gridColor = isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(15, 23, 42, 0.08)";
+    const textColor = isDark ? "#e4e4e7" : "#18181b";
+    const zeroLineColor = isDark ? "rgba(244, 244, 245, 0.18)" : "rgba(17, 17, 19, 0.16)";
+    const { xaxis: layoutX = {}, yaxis: layoutY = {}, ...layoutRest } = layout;
+    const axisDefaults = {
+      showgrid: false,
+      zerolinecolor: zeroLineColor,
+    };
 
     const mergedLayout = {
       autosize: true,
@@ -24,9 +31,9 @@ export default function PlotlyChart({ data, layout = {}, config = {}, style = {}
       plot_bgcolor: "rgba(0,0,0,0)",
       font: { family: "Inter, system-ui, sans-serif", size: 12, color: textColor },
       margin: { t: 20, r: 20, b: 40, l: 50 },
-      xaxis: { gridcolor: gridColor, zerolinecolor: gridColor, ...(layout.xaxis || {}) },
-      yaxis: { gridcolor: gridColor, zerolinecolor: gridColor, ...(layout.yaxis || {}) },
-      ...layout,
+      ...layoutRest,
+      xaxis: { ...axisDefaults, ...layoutX, showgrid: false },
+      yaxis: { ...axisDefaults, ...layoutY, showgrid: false },
     };
 
     const mergedConfig = {
@@ -38,12 +45,19 @@ export default function PlotlyChart({ data, layout = {}, config = {}, style = {}
 
     Plotly.react(el, data, mergedLayout, mergedConfig);
 
+    const handleClick = (event) => {
+      const point = event?.points?.[0];
+      if (point) clickRef.current?.(point);
+    };
+    el.on("plotly_click", handleClick);
+
     const observer = new ResizeObserver(() => {
       if (el) Plotly.Plots.resize(el);
     });
     observer.observe(el);
 
     return () => {
+      el.removeAllListeners?.("plotly_click");
       observer.disconnect();
     };
   }, [data, layout, config, theme]);

@@ -2,14 +2,23 @@ import React from "react";
 import { X, Star } from "lucide-react";
 import PlotlyChart from "./PlotlyChart";
 import { useFilters } from "../state/FiltersContext";
-import { METRICS, PERIOD_SHORT, formatNav, formatPct } from "../lib/fundLogic";
+import { METRICS, PERIOD_SHORT, formatNav, formatPct, getMetricValue } from "../lib/fundLogic";
+import { findNavSeries, fundAlertTone } from "../lib/fundScore";
 
 /**
  * Right-side slide-over drawer for inspecting any mutual fund in depth.
  */
 export default function FundDetailModal() {
-  const { selectedFund, setSelectedFund, investedSet, toggleInvested, rankHistory, metricKey, theme } =
-    useFilters();
+  const {
+    selectedFund,
+    setSelectedFund,
+    investedSet,
+    toggleInvested,
+    rankHistory,
+    metricKey,
+    periodIndex,
+    theme,
+  } = useFilters();
 
   if (!selectedFund) return null;
 
@@ -18,7 +27,13 @@ export default function FundDetailModal() {
   const activeMetric = METRICS.find((m) => m.key === metricKey) || METRICS[3];
   const activeArr = selectedFund[metricKey] || [];
   const barPos = theme === "dark" ? "#818cf8" : "#4338ca";
-  const barNeg = theme === "dark" ? "#475569" : "#94a3b8";
+  const alertColor = theme === "dark" ? "#f87171" : "#b42318";
+  const selectedVal = getMetricValue(selectedFund, metricKey, periodIndex);
+  const fundAlert = fundAlertTone({
+    fund: selectedFund,
+    navPoints: findNavSeries(rankHistory?.navSeries, selectedFund.name),
+    lossValue: selectedVal,
+  });
 
   const horizonBarData = [
     {
@@ -27,7 +42,7 @@ export default function FundDetailModal() {
       y: activeArr.map((v) => v ?? 0),
       marker: {
         color: activeArr.map((v) =>
-          v === null ? "rgba(113,113,122,0.2)" : v >= 0 ? barPos : barNeg
+          v === null ? "rgba(113,113,122,0.2)" : v < 0 || fundAlert ? alertColor : barPos
         ),
       },
       text: activeArr.map((v) => formatPct(v)),
@@ -51,9 +66,15 @@ export default function FundDetailModal() {
             textposition: "top center",
             textfont: { size: 10 },
             cliponaxis: false,
-            line: { color: barPos, width: 2 },
+            line: { color: fundAlert ? alertColor : barPos, width: 2 },
             fill: "tozeroy",
-            fillcolor: theme === "dark" ? "rgba(129, 140, 248, 0.10)" : "rgba(67, 56, 202, 0.08)",
+            fillcolor: fundAlert
+              ? theme === "dark"
+                ? "rgba(248, 113, 113, 0.12)"
+                : "rgba(180, 35, 24, 0.08)"
+              : theme === "dark"
+                ? "rgba(129, 140, 248, 0.10)"
+                : "rgba(67, 56, 202, 0.08)",
             hovertemplate: "%{x}<br>NAV: ₹%{y:.2f}<extra></extra>",
           },
         ]
@@ -64,7 +85,7 @@ export default function FundDetailModal() {
       <aside className="drawer-panel" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <div>
-            <h2>{selectedFund.name}</h2>
+            <h2 className={fundAlert ? "neg" : ""}>{selectedFund.name}</h2>
             <p className="section-sub" style={{ marginTop: 4 }}>
               {selectedFund.fh} · {selectedFund.cat} · {selectedFund.ip} ({selectedFund.pt}) · Age{" "}
               {selectedFund.age}

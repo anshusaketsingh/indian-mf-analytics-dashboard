@@ -5,6 +5,7 @@ import {
   consumeGuestStatementsForAccountSave,
   markGuestStatementsForAccountSave,
 } from "../lib/accountSaveIntent";
+import { keepHoldingsWithInvestment } from "../lib/cdslParser";
 import { useAuth } from "./AuthContext";
 
 const CasContext = createContext(null);
@@ -94,21 +95,23 @@ function sanitizeCas(data) {
           changePct: m.changePct ?? null,
         }))
       : [],
-    holdings: Array.isArray(data.holdings)
-      ? data.holdings.map((h) => ({
-          schemeCode: h.schemeCode || "",
-          schemeName: h.schemeName || "",
-          amcName: h.amcName || "",
-          isin: h.isin || "",
-          units: h.units ?? 0,
-          nav: h.nav ?? 0,
-          invested: h.invested ?? 0,
-          valuation: h.valuation ?? 0,
-          pnl: h.pnl ?? 0,
-          pnlPct: h.pnlPct ?? 0,
-          isActive: Boolean(h.isActive),
-        }))
-      : [],
+    holdings: keepHoldingsWithInvestment(
+      Array.isArray(data.holdings)
+        ? data.holdings.map((h) => ({
+            schemeCode: h.schemeCode || "",
+            schemeName: h.schemeName || "",
+            amcName: h.amcName || "",
+            isin: h.isin || "",
+            units: h.units ?? 0,
+            nav: h.nav ?? 0,
+            invested: h.invested ?? 0,
+            valuation: h.valuation ?? 0,
+            pnl: h.pnl ?? 0,
+            pnlPct: h.pnlPct ?? 0,
+            isActive: Boolean(h.isActive),
+          }))
+        : []
+    ),
     transactions: Array.isArray(data.transactions)
       ? data.transactions.map((t) => {
           // Keep only instalment counter (e.g. "Instalment 4/361") for SIP cadence; strip order/ref IDs

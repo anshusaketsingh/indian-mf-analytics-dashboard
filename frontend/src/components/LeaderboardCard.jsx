@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { BarChart2, List, Star } from "lucide-react";
 import PlotlyChart from "./PlotlyChart";
 import { formatPct } from "../lib/fundLogic";
+import { fundAlertTone, findNavSeries } from "../lib/fundScore";
 import { useFilters } from "../state/FiltersContext";
 
 export default function LeaderboardCard({
@@ -13,32 +14,83 @@ export default function LeaderboardCard({
   highlightAll = false,
 }) {
   const [viewMode, setViewMode] = useState("table");
-  const { setSelectedFund, toggleInvested, theme } = useFilters();
+  const { setSelectedFund, toggleInvested, theme, rankHistory } = useFilters();
 
   const invColor = theme === "dark" ? "#c7d2fe" : "#312e81";
   const barPosColor = theme === "dark" ? "#6366f1" : "#6366f1";
-  const barNegColor = theme === "dark" ? "#475569" : "#94a3b8";
+  const alertColor = theme === "dark" ? "#f87171" : "#b42318";
+  const isAlert = (r) =>
+    fundAlertTone({
+      fund: r,
+      navPoints: findNavSeries(rankHistory?.navSeries, r.name),
+      lossValue: r.selectedVal,
+    });
+
+  const chartValues = rows
+    .map((r) => r.selectedVal)
+    .filter((v) => typeof v === "number" && Number.isFinite(v));
+  const chartMin = chartValues.length ? Math.min(0, ...chartValues) : 0;
+  const chartMax = chartValues.length ? Math.max(0, ...chartValues) : 0;
+  const rightPad = Math.max(4, chartMax * 0.2);
+  const leftPad = Math.max(1.5, Math.abs(chartMin) * 0.2);
+  const hasNegative = chartMin < 0;
+  const orderedRows = [...rows].reverse();
+  const chartNames = orderedRows.map((r) =>
+    r.name.length > 28 ? `${r.name.slice(0, 26)}…` : r.name
+  );
+  const chartVals = orderedRows.map((r) => r.selectedVal ?? 0);
+  const negativeRows = orderedRows
+    .map((r, i) => ({ row: r, name: chartNames[i], value: chartVals[i] }))
+    .filter((item) => item.value < 0);
+  const axisMin = hasNegative ? chartMin - leftPad : 0;
+  const axisMax = chartMax + rightPad;
+  const axisSpan = Math.max(axisMax - axisMin, 1);
+  const tickStep = axisSpan > 50 ? 20 : axisSpan > 24 ? 10 : 5;
+  const tickStart = Math.ceil(axisMin / tickStep) * tickStep;
+  const tickVals = [];
+  for (let tick = tickStart; tick <= axisMax + 0.01; tick += tickStep) {
+    tickVals.push(Number(tick.toFixed(2)));
+  }
+  if (hasNegative && !tickVals.includes(0)) tickVals.push(0);
+  tickVals.sort((a, b) => a - b);
 
   const barData = [
     {
       type: "bar",
       orientation: "h",
-      y: [...rows]
-        .reverse()
-        .map((r) => (r.name.length > 32 ? `${r.name.slice(0, 30)}…` : r.name)),
-      x: [...rows].reverse().map((r) => r.selectedVal ?? 0),
-      customdata: [...rows].reverse().map((r) => r.name),
+      y: chartNames,
+      x: chartVals,
+      customdata: orderedRows.map((r) => r.name),
       marker: {
-        color: [...rows].reverse().map((r) => {
+        color: orderedRows.map((r) => {
+          if (isAlert(r)) return alertColor;
           if (r.isInvested) return invColor;
-          return (r.selectedVal ?? 0) >= 0 ? barPosColor : barNegColor;
+          return barPosColor;
         }),
       },
-      text: [...rows].reverse().map((r) => formatPct(r.selectedVal)),
+      text: chartVals.map((v) => (v < 0 ? "" : formatPct(v))),
       textposition: "outside",
       cliponaxis: false,
+      showlegend: false,
       hovertemplate: "<b>%{customdata}</b><br>" + metricLabel + ": %{x:.2f}%<extra></extra>",
     },
+    ...(negativeRows.length
+      ? [
+          {
+            type: "scatter",
+            mode: "text",
+            x: negativeRows.map(() => Math.max(chartMax * 0.03, 0.6)),
+            y: negativeRows.map((item) => item.name),
+            text: negativeRows.map((item) => formatPct(item.value)),
+            textposition: "middle right",
+            textfont: { size: 11, color: alertColor },
+            hoverinfo: "skip",
+            hovertemplate: "",
+            showlegend: false,
+            cliponaxis: false,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -63,28 +115,39 @@ export default function LeaderboardCard({
       {rows.length === 0 ? (
         <div className="center-state">No funds match current filters.</div>
       ) : viewMode === "chart" ? (
-        <div style={{ padding: "8px 14px" }}>
+        <div className="leaderboard-chart">
           <PlotlyChart
             data={barData}
             layout={{
-              margin: { t: 8, r: 54, b: 28, l: 190 },
-              yaxis: { automargin: true, tickfont: { size: 11 } },
-              xaxis: { ticksuffix: "%", title: `${metricLabel} (${periodLabel})` },
+              dragmode: false,
+              hovermode: "closest",
+              showlegend: false,
+              margin: { t: 8, r: 58, b: 52, l: 132 },
+              yaxis: { automargin: true, fixedrange: true, tickfont: { size: 11 } },
+              xaxis: {
+                ticksuffix: "%",
+                title: { text: `${metricLabel} (${periodLabel})`, standoff: 12 },
+                tickfont: { size: 10 },
+                tickvals: tickVals,
+                ticktext: tickVals.map((v) => `${v}%`),
+                automargin: true,
+                fixedrange: true,
+                range: [axisMin, axisMax],
+              },
             }}
-            style={{ height: `${Math.max(250, rows.length * 27 + 44)}px` }}
+            config={{ displayModeBar: false, scrollZoom: false, doubleClick: false }}
+            style={{ height: `${Math.max(250, rows.length * 27 + 44)}px`, width: "100%" }}
           />
         </div>
       ) : (
-        <div className="table-scroll">
+        <div className="table-scroll leaderboard-table">
           <table className="fin-table fixed-cols">
             <thead>
               <tr>
                 <th style={{ width: 42 }}>#</th>
                 <th>Fund</th>
                 <th className="age-col">Age</th>
-                <th className="num" style={{ width: 96 }}>
-                  {metricLabel}
-                </th>
+                <th className="num metric-col">{metricLabel}</th>
               </tr>
             </thead>
             <tbody>
@@ -123,7 +186,7 @@ export default function LeaderboardCard({
                         >
                           <Star size={13} fill={r.isInvested ? "currentColor" : "none"} />
                         </button>
-                        <span className="fund-title" title={r.name}>
+                        <span className={`fund-title ${isAlert(r) ? "neg" : ""}`} title={r.name}>
                           {r.name}
                         </span>
                         {showDot && (

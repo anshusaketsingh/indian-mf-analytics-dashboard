@@ -556,22 +556,38 @@ function parseMfHoldings(pagesLines, folioDetails) {
 
   for (const lines of pagesLines) {
     const pageText = lines.map((l) => l.text).join("\n");
-    if (/MUTUAL FUND UNITS HELD AS ON/i.test(pageText)) {
+    const holdingsHeader = lines.find((line) => /MUTUAL FUND UNITS HELD AS ON/i.test(line.text));
+    if (holdingsHeader) {
       inHoldingsSection = true;
+    }
+    if (
+      /MUTUAL FUND UNITS HELD WITH MF\/RTA|STATEMENT OF TRANSACTIONS/i.test(pageText) &&
+      !holdingsHeader
+    ) {
+      inHoldingsSection = false;
+      continue;
     }
     if (/Load Structures/i.test(pageText) && !inHoldingsSection) continue;
     if (!inHoldingsSection) continue;
+
+    // Holdings pages can still carry leftover transaction rows above the table.
+    // Only read rows at or below the holdings header on that page.
+    const holdingsTopY = holdingsHeader ? holdingsHeader.y : Number.POSITIVE_INFINITY;
 
     // On a holdings page, find every anchor row that has numeric columns at x >= 240
     // (Closing Bal, NAV, Invested, Valuation, P/L, P/L%)
     const anchorRows = [];
     for (let idx = 0; idx < lines.length; idx++) {
       const line = lines[idx];
+      if (line.y > holdingsTopY) continue;
       if (/^Grand Total/i.test(line.text) || /^Load Structures/i.test(line.text)) {
         if (/^Load Structures/i.test(line.text)) {
           inHoldingsSection = false;
           break;
         }
+        continue;
+      }
+      if (looksLikeTransactionLabel(line.text)) {
         continue;
       }
 
@@ -601,6 +617,7 @@ function parseMfHoldings(pagesLines, folioDetails) {
       let folioNo = "";
 
       for (const l of lines) {
+        if (l.y > holdingsTopY) continue;
         if (l.y > upperBound || l.y <= lowerBound) continue;
         if (/Scheme Name|ISIN|Folio No|Grand Total|Load Structures|MUTUAL FUND UNITS/i.test(l.text)) {
           continue;
@@ -626,6 +643,7 @@ function parseMfHoldings(pagesLines, folioDetails) {
       const rawIsin = isinParts.join("").replace(/[^A-Z0-9]/gi, "").toUpperCase();
       const isinMatch = rawIsin.match(/IN[A-Z0-9]{10}/);
       const isin = isinMatch ? isinMatch[0] : rawIsin;
+      if (!/^IN[A-Z0-9]{10}$/.test(isin)) continue;
 
       // Parse the 6 numeric columns from rightItems
       const nums = anchor.rightItems
@@ -637,12 +655,19 @@ function parseMfHoldings(pagesLines, folioDetails) {
 
       const detail = byIsinFolio.get(`${isin}|${folioNo}`) || byIsin.get(isin) || null;
       const rawScheme = schemeParts.join(" ").replace(/\s+/g, " ").trim();
+      if (looksLikeTransactionLabel(rawScheme)) {
+        continue;
+      }
 
       // Extract scheme code prefix like "HDDGR - "
       const codePrefix = rawScheme.match(/^([A-Z0-9]{3,8})\s*-\s*(.+)$/);
       const schemeCode = detail?.schemeCode || (codePrefix ? codePrefix[1] : "");
-      const cleanSchemeName =
-        detail?.schemeName || (codePrefix ? codePrefix[2].trim() : rawScheme);
+      const cleanSchemeName = String(
+        detail?.schemeName || (codePrefix ? codePrefix[2].trim() : rawScheme)
+      )
+        .replace(/\s*Scheme Code\s*:\s*\S+/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
 
       holdings.push({
         schemeCode,
@@ -706,10 +731,54 @@ function normalizeForMatch(str) {
     .trim();
 }
 
+function expandCapTokens(tokens) {
+  const expanded = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const current = tokens[i];
+    const next = tokens[i + 1];
+    if ((current === "mid" || current === "small" || current === "large" || current === "flexi" || current === "multi") && next === "cap") {
+      expanded.push(`${current}cap`);
+      i += 1;
+      continue;
+    }
+    expanded.push(current);
+  }
+  return expanded;
+}
+
 function significantTokens(str) {
-  return normalizeForMatch(str)
-    .split(" ")
-    .filter((t) => t.length > 0 && !STRIP_WORDS.has(t));
+  return expandCapTokens(
+    normalizeForMatch(str)
+      .split(" ")
+      .filter((t) => t.length > 0 && !STRIP_WORDS.has(t))
+  );
+}
+
+const MATCH_DESCRIPTORS = new Set(["tax", "saver", "elss", "opportunities", "opportunity"]);
+
+function leftoverMatchTokens(longerTokens, shorterTokens) {
+  const shorter = new Set(shorterTokens);
+  return longerTokens.filter((token) => !shorter.has(token) && !MATCH_DESCRIPTORS.has(token));
+}
+
+const TRANSACTION_LABEL_RE =
+  /purchase|redemption|systematic|instalment|closing balance|opening balance/i;
+
+export function looksLikeTransactionLabel(name) {
+  return TRANSACTION_LABEL_RE.test(String(name || ""));
+}
+
+/**
+ * When a statement reports invested cost, drop holdings with ₹0 invested.
+ * Detailed CAS files often omit cost, so those holdings stay until cost is known.
+ * Also drop leftover SIP/transaction text that an older parser stored as a fund name.
+ */
+export function keepHoldingsWithInvestment(holdings = []) {
+  const rows = (Array.isArray(holdings) ? holdings : []).filter(
+    (h) => !looksLikeTransactionLabel(h?.schemeName)
+  );
+  if (!rows.some((h) => Number(h?.invested) > 0)) return rows;
+  return rows.filter((h) => Number(h?.invested) > 0);
 }
 
 /**
@@ -756,6 +825,7 @@ export function enrichHoldingsWithCatalog(holdings, catalogFunds) {
     // Strip plan suffixes from CDSL scheme name
     const baseName = h.schemeName
       .replace(/\([^)]*\)/g, " ")
+      .replace(/\s*Scheme Code\s*:\s*\S+/gi, " ")
       .replace(/\b(direct|regular)\s*(plan)?\s*-?\s*(growth|idcw|dividend)?\s*(plan|option)?/gi, " ")
       .replace(/-\s*growth\s*option/gi, " ")
       .replace(/-\s*growth\b/gi, " ")
@@ -775,18 +845,25 @@ export function enrichHoldingsWithCatalog(holdings, catalogFunds) {
         if (qTokens.length === 0 || entry.tokens.length === 0) continue;
 
         // Strong boost if normalized strings contain each other (both must be substantial)
+        // and the leftover words do not change the scheme, such as Mid Cap vs a FoF named only by AMC.
         if (
           norm.length >= 8 &&
           entry.norm.length >= 8 &&
           (entry.norm === norm || entry.norm.includes(norm) || norm.includes(entry.norm))
         ) {
-          const lenRatio = Math.min(norm.length, entry.norm.length) / Math.max(norm.length, entry.norm.length);
-          const score = 0.85 + lenRatio * 0.14;
-          if (score > bestScore) {
-            bestScore = score;
-            bestCandidate = entry.fund;
+          const leftover = leftoverMatchTokens(
+            qTokens.length >= entry.tokens.length ? qTokens : entry.tokens,
+            qTokens.length >= entry.tokens.length ? entry.tokens : qTokens
+          );
+          if (leftover.length === 0) {
+            const lenRatio = Math.min(norm.length, entry.norm.length) / Math.max(norm.length, entry.norm.length);
+            const score = 0.85 + lenRatio * 0.14;
+            if (score > bestScore) {
+              bestScore = score;
+              bestCandidate = entry.fund;
+            }
+            continue;
           }
-          continue;
         }
 
         let overlap = 0;
@@ -878,7 +955,7 @@ export async function parseCdslCasPdf(arrayBuffer, password = undefined, pdfjsOv
   const { dematAccounts, folioDetails } = parseAccountDetails(pagesLines);
   const { dematHoldings, dematTransactions } = parseDematSection(pagesLines);
   const transactions = parseMfTransactions(pagesLines, folioDetails);
-  const holdings = parseMfHoldings(pagesLines, folioDetails);
+  const holdings = keepHoldingsWithInvestment(parseMfHoldings(pagesLines, folioDetails));
 
   // Compute totals from holdings if summary missed anything
   const totalInvested = holdings.reduce((s, h) => s + (h.invested || 0), 0);

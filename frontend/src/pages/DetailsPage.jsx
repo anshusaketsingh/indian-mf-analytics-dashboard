@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Download, Star, ArrowUpDown, X } from "lucide-react";
 import PlotlyChart from "../components/PlotlyChart";
+import { findNavSeries, fundAlertTone } from "../lib/fundScore";
 import { useFilters } from "../state/FiltersContext";
 import {
   METRICS,
@@ -8,6 +9,7 @@ import {
   exportRowsToCsv,
   formatNav,
   formatPct,
+  getMetricValue,
   rankFunds,
 } from "../lib/fundLogic";
 
@@ -31,9 +33,17 @@ export default function DetailsPage() {
     toggleInvested,
     setSelectedFund,
     theme,
+    rankHistory,
   } = useFilters();
 
   const compareColors = theme === "dark" ? COMPARE_DARK : COMPARE_LIGHT;
+  const alertColor = theme === "dark" ? "#f87171" : "#b42318";
+  const isAlert = (fund) =>
+    fundAlertTone({
+      fund,
+      navPoints: findNavSeries(rankHistory?.navSeries, fund?.name),
+      lossValue: fund?.selectedVal ?? getMetricValue(fund, metricKey, periodIndex),
+    });
 
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [fundHouseFilter, setFundHouseFilter] = useState("All");
@@ -248,7 +258,9 @@ export default function DetailsPage() {
               textposition: "outside",
               textfont: { size: 9.5 },
               cliponaxis: false,
-              marker: { color: compareColors[idx % compareColors.length] },
+              marker: {
+                color: isAlert(f) ? alertColor : compareColors[idx % compareColors.length],
+              },
               hovertemplate: "<b>" + f.name + "</b><br>%{x}: %{y:.2f}%<extra></extra>",
             }))}
             layout={{
@@ -329,7 +341,7 @@ export default function DetailsPage() {
                           <Star size={13} fill={r.isInvested ? "currentColor" : "none"} />
                         </button>
                         <div>
-                          <div className="fund-title">{r.name}</div>
+                          <div className={`fund-title ${isAlert(r) ? "neg" : ""}`}>{r.name}</div>
                           <div className="fund-meta">
                             {r.fh} · {r.age}
                           </div>
